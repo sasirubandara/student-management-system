@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Examination;
 use App\Models\Teacher;
 use App\Models\TimetableEntry;
 use App\Services\AuditLogger;
@@ -18,7 +19,7 @@ use Illuminate\View\View;
 class TeacherController extends Controller
 {
     /**
-     * Display teachers with optional search and filters.
+- Display teachers with optional search and filters.
      */
     public function index(Request $request): View
     {
@@ -86,7 +87,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Display archived teachers.
+- Display archived teachers.
      */
     public function archived(): View
     {
@@ -100,7 +101,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Restore an archived teacher.
+- Restore an archived teacher.
      */
     public function restore(
         Teacher $teacher,
@@ -130,7 +131,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Display an individual teacher profile.
+- Display an individual teacher profile.
      */
     public function show(Teacher $teacher): View
     {
@@ -140,7 +141,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Display the teacher editing form.
+- Display the teacher editing form.
      */
     public function edit(Teacher $teacher): View
     {
@@ -150,7 +151,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Update an existing teacher's information.
+- Update an existing teacher's information.
      */
     public function update(
         Request $request,
@@ -215,11 +216,23 @@ class TeacherController extends Controller
                     )
                     ->exists();
 
-                if ($hasScheduledLessons) {
+                $hasUpcomingExaminations = Examination::query()
+                    ->whereDate('exam_date', '>=', now()->toDateString())
+                    ->whereNotNull('academic_term_id')
+                    ->whereNotNull('start_time')
+                    ->whereNotNull('end_time')
+                    ->whereHas(
+                        'teachingAssignment',
+                        function (Builder $query) use ($lockedTeacher): void {
+                            $query->where('teacher_id', $lockedTeacher->id);
+                        }
+                    )
+                    ->exists();
+
+                if ($hasScheduledLessons || $hasUpcomingExaminations) {
                     throw ValidationException::withMessages([
-                        'status' => 'This teacher has scheduled lessons. '
-                            .'Remove the timetable entries before '
-                            .'deactivating the teacher.',
+                        'status' => 'This teacher has scheduled lessons or upcoming examinations. '
+                            .'Resolve those schedules before deactivating the teacher.',
                     ]);
                 }
             }
@@ -240,7 +253,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Archive a teacher using soft deletion.
+- Archive a teacher using soft deletion.
      */
     public function destroy(
         Teacher $teacher,
@@ -267,10 +280,23 @@ class TeacherController extends Controller
                 )
                 ->exists();
 
-            if ($hasScheduledLessons) {
+            $hasUpcomingExaminations = Examination::query()
+                ->whereDate('exam_date', '>=', now()->toDateString())
+                ->whereNotNull('academic_term_id')
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->whereHas(
+                    'teachingAssignment',
+                    function (Builder $query) use ($lockedTeacher): void {
+                        $query->where('teacher_id', $lockedTeacher->id);
+                    }
+                )
+                ->exists();
+
+            if ($hasScheduledLessons || $hasUpcomingExaminations) {
                 throw ValidationException::withMessages([
-                    'teacher_id' => 'This teacher has scheduled lessons. '
-                        .'Remove the timetable entries before archiving.',
+                    'teacher_id' => 'This teacher has scheduled lessons or upcoming examinations. '
+                        .'Resolve those schedules before archiving.',
                 ]);
             }
 
@@ -290,7 +316,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Display the teacher registration form.
+- Display the teacher registration form.
      */
     public function create(): View
     {
@@ -300,7 +326,7 @@ class TeacherController extends Controller
     }
 
     /**
-     * Store a newly registered teacher.
+- Store a newly registered teacher.
      */
     public function store(
         Request $request,

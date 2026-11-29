@@ -127,6 +127,87 @@
             </div>
 
             <div class="form-group">
+                <label for="academic_term_id">
+                    Academic Term (Optional)
+                </label>
+
+                <select
+                    id="academic_term_id"
+                    name="academic_term_id"
+                >
+                    <option
+                        value=""
+                        @selected(old('academic_term_id', $examination->academic_term_id) === null)
+                    >
+                        Not scheduled to a term
+                    </option>
+
+                    @foreach ($academicTerms as $term)
+                        <option
+                            value="{{ $term->id }}"
+                            @selected(
+                                old(
+                                    'academic_term_id',
+                                    $examination->academic_term_id
+                                ) == $term->id
+                            )
+                        >
+                            {{ $term->academicYear->name }}
+                            —
+                            {{ $term->name }}
+                            ({{ $term->start_date->format('d M Y') }}
+                            to
+                            {{ $term->end_date->format('d M Y') }})
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="start_time">
+                    Start Time (Optional)
+                </label>
+
+                <input
+                    type="time"
+                    id="start_time"
+                    name="start_time"
+                    value="{{ old(
+                        'start_time',
+                        $examination->start_time === null
+                            ? ''
+                            : substr($examination->start_time, 0, 5)
+                    ) }}"
+                    step="60"
+                >
+            </div>
+
+            <div class="form-group">
+                <label for="end_time">
+                    End Time (Optional)
+                </label>
+
+                <input
+                    type="time"
+                    id="end_time"
+                    name="end_time"
+                    value="{{ old(
+                        'end_time',
+                        $examination->end_time === null
+                            ? ''
+                            : substr($examination->end_time, 0, 5)
+                    ) }}"
+                    step="60"
+                >
+            </div>
+
+            <p>
+                To reschedule this examination, select a term and
+                enter both times. Clear all three fields together
+                to remove its scheduled time.
+            </p>
+
+            <div class="form-group">
                 <label for="maximum_marks">Maximum Marks</label>
 
                 <input

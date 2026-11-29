@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademicClass;
 use App\Models\AcademicYear;
+use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TimetableEntry;
 use App\Services\AcademicCalendar\AcademicCalendarTransaction;
@@ -286,6 +287,44 @@ class AcademicClassController extends Controller
                                 .'its academic year or status.',
                         ]);
                     }
+
+                    $examinations = Examination::query()
+                        ->whereHas(
+                            'teachingAssignment',
+                            fn (Builder $query) => $query->where(
+                                'academic_class_id',
+                                $lockedClass->id
+                            )
+                        );
+
+                    // The academic year is part of historical examination identity.
+                    if (
+                        in_array('academic_year', $changedFields, true)
+                        && (clone $examinations)->exists()
+                    ) {
+                        throw ValidationException::withMessages([
+                            'academic_year' => 'This class has examination records. '
+                                .'Its academic year cannot be changed while those '
+                                .'records exist.',
+                        ]);
+                    }
+
+                    // Do not deactivate a class with upcoming scheduled examinations.
+                    if (
+                        in_array('status', $changedFields, true)
+                        && $lockedClass->status !== AcademicClass::STATUS_ACTIVE
+                        && (clone $examinations)
+                            ->whereDate('exam_date', '>=', now()->toDateString())
+                            ->whereNotNull('academic_term_id')
+                            ->whereNotNull('start_time')
+                            ->whereNotNull('end_time')
+                            ->exists()
+                    ) {
+                        throw ValidationException::withMessages([
+                            'status' => 'This class has upcoming scheduled examinations. '
+                                .'Resolve those schedules before deactivating it.',
+                        ]);
+                    }
                 }
 
                 $lockedClass->save();
@@ -339,6 +378,27 @@ class AcademicClassController extends Controller
                 throw ValidationException::withMessages([
                     'academic_class_id' => 'This academic class has scheduled lessons. '
                         .'Remove its timetable entries before archiving it.',
+                ]);
+            }
+
+            $hasUpcomingExaminations = Examination::query()
+                ->whereDate('exam_date', '>=', now()->toDateString())
+                ->whereNotNull('academic_term_id')
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->whereHas(
+                    'teachingAssignment',
+                    fn (Builder $query) => $query->where(
+                        'academic_class_id',
+                        $lockedClass->id
+                    )
+                )
+                ->exists();
+
+            if ($hasUpcomingExaminations) {
+                throw ValidationException::withMessages([
+                    'academic_class_id' => 'This class has upcoming scheduled '
+                        .'examinations. Resolve those schedules before archiving.',
                 ]);
             }
 

@@ -43,9 +43,12 @@ class Examination extends Model
      */
     protected $fillable = [
         'teaching_assignment_id',
+        'academic_term_id',
         'title',
         'exam_type',
         'exam_date',
+        'start_time',
+        'end_time',
         'maximum_marks',
         'pass_marks',
         'description',
@@ -70,6 +73,14 @@ class Examination extends Model
     public function teachingAssignment(): BelongsTo
     {
         return $this->belongsTo(TeachingAssignment::class);
+    }
+
+    /**
+     * Get the academic term associated with the examination.
+     */
+    public function academicTerm(): BelongsTo
+    {
+        return $this->belongsTo(AcademicTerm::class);
     }
 
     /**

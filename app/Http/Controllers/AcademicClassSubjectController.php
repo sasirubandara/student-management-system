@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicClass;
+use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TeachingAssignment;
 use App\Models\TimetableEntry;
@@ -112,6 +113,26 @@ class AcademicClassSubjectController extends Controller
                     'subject_id' => 'This subject has scheduled lessons for the class. '
                         .'Remove the relevant timetable entries before '
                         .'removing the subject assignment.',
+                ]);
+            }
+
+            $hasUpcomingExaminations = Examination::query()
+                ->whereIn(
+                    'teaching_assignment_id',
+                    $scheduledAssignmentIds
+                )
+                ->whereDate('exam_date', '>=', now()->toDateString())
+                ->whereNotNull('academic_term_id')
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->exists();
+
+            if ($hasUpcomingExaminations) {
+                throw ValidationException::withMessages([
+                    'subject_id' => 'This subject is used by upcoming '
+                        .'scheduled examinations for this class. '
+                        .'Resolve those examinations before removing '
+                        .'the subject assignment.',
                 ]);
             }
 
