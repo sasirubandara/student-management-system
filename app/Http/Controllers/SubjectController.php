@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TimetableEntry;
 use App\Services\AuditLogger;
@@ -18,7 +19,7 @@ use Illuminate\View\View;
 class SubjectController extends Controller
 {
     /**
-     * Display subjects with optional search.
+- Display subjects with optional search.
      */
     public function index(Request $request): View
     {
@@ -43,7 +44,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Display the subject creation form.
+- Display the subject creation form.
      */
     public function create(): View
     {
@@ -53,7 +54,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Store a newly created subject.
+- Store a newly created subject.
      */
     public function store(
         Request $request,
@@ -96,7 +97,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Display an individual subject.
+- Display an individual subject.
      */
     public function show(Subject $subject): View
     {
@@ -106,7 +107,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Display the subject editing form.
+- Display the subject editing form.
      */
     public function edit(Subject $subject): View
     {
@@ -116,7 +117,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Update an existing subject.
+- Update an existing subject.
      */
     public function update(
         Request $request,
@@ -181,11 +182,23 @@ class SubjectController extends Controller
                     )
                     ->exists();
 
-                if ($hasScheduledLessons) {
+                $hasUpcomingExaminations = Examination::query()
+                    ->whereDate('exam_date', '>=', now()->toDateString())
+                    ->whereNotNull('academic_term_id')
+                    ->whereNotNull('start_time')
+                    ->whereNotNull('end_time')
+                    ->whereHas(
+                        'teachingAssignment',
+                        function (Builder $query) use ($lockedSubject): void {
+                            $query->where('subject_id', $lockedSubject->id);
+                        }
+                    )
+                    ->exists();
+
+                if ($hasScheduledLessons || $hasUpcomingExaminations) {
                     throw ValidationException::withMessages([
-                        'status' => 'This subject has scheduled lessons. '
-                            .'Remove the timetable entries before '
-                            .'deactivating the subject.',
+                        'status' => 'This subject has scheduled lessons or upcoming examinations. '
+                            .'Resolve those schedules before deactivating the subject.',
                     ]);
                 }
             }
@@ -206,7 +219,7 @@ class SubjectController extends Controller
     }
 
     /**
-     * Soft-delete a subject.
+- Soft-delete a subject.
      */
     public function destroy(
         Subject $subject,
@@ -236,10 +249,23 @@ class SubjectController extends Controller
                 )
                 ->exists();
 
-            if ($hasScheduledLessons) {
+            $hasUpcomingExaminations = Examination::query()
+                ->whereDate('exam_date', '>=', now()->toDateString())
+                ->whereNotNull('academic_term_id')
+                ->whereNotNull('start_time')
+                ->whereNotNull('end_time')
+                ->whereHas(
+                    'teachingAssignment',
+                    function (Builder $query) use ($lockedSubject): void {
+                        $query->where('subject_id', $lockedSubject->id);
+                    }
+                )
+                ->exists();
+
+            if ($hasScheduledLessons || $hasUpcomingExaminations) {
                 throw ValidationException::withMessages([
-                    'subject_id' => 'This subject has scheduled lessons. '
-                        .'Remove the timetable entries before archiving it.',
+                    'subject_id' => 'This subject has scheduled lessons or upcoming examinations. '
+                        .'Resolve those schedules before archiving.',
                 ]);
             }
 

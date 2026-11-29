@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\AcademicClass;
+use App\Models\AcademicTerm;
+use App\Models\AcademicYear;
 use App\Models\AuditLog;
 use App\Models\Examination;
 use App\Models\ExaminationResult;
@@ -1481,4 +1483,219 @@ it('displays historical examinations with archived teaching assignment entities'
                 && $record->teachingAssignment->academicClass?->id === $examination->teachingAssignment->academic_class_id
                 && $record->teachingAssignment->subject?->id === $examination->teachingAssignment->subject_id;
         });
+});
+
+/*
+|--------------------------------------------------------------------------
+| Examination Scheduling
+|--------------------------------------------------------------------------
+*/
+
+it('allows administrators to create a fully scheduled examination', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $year = AcademicYear::factory()->create([
+        'year' => now()->year,
+        'name' => 'Academic Year '.now()->year,
+        'start_date' => now()->startOfYear()->toDateString(),
+        'end_date' => now()->endOfYear()->toDateString(),
+    ]);
+
+    $term = AcademicTerm::factory()->create([
+        'academic_year_id' => $year->id,
+        'start_date' => now()->startOfMonth()->toDateString(),
+        'end_date' => now()->endOfMonth()->toDateString(),
+    ]);
+
+    $response = $this->actingAs($context['admin'])
+        ->post(route('examinations.store'), [
+            'teaching_assignment_id' => $context['teachingAssignment']->id,
+            'academic_term_id' => $term->id,
+            'title' => 'Scheduled Mathematics Examination',
+            'exam_type' => Examination::TYPE_TERM_EXAMINATION,
+            'exam_date' => now()->toDateString(),
+            'start_time' => '09:00',
+            'end_time' => '11:00',
+            'maximum_marks' => 100,
+            'pass_marks' => 40,
+        ]);
+
+    $response->assertSessionHasNoErrors();
+    $response->assertRedirect();
+
+    $this->assertDatabaseHas('examinations', [
+        'title' => 'Scheduled Mathematics Examination',
+        'academic_term_id' => $term->id,
+        'start_time' => '09:00:00',
+        'end_time' => '11:00:00',
+    ]);
+});
+
+it('rejects overlapping scheduled examinations through HTTP', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $year = AcademicYear::factory()->create([
+        'year' => now()->year,
+        'name' => 'Academic Year '.now()->year,
+        'start_date' => now()->startOfYear()->toDateString(),
+        'end_date' => now()->endOfYear()->toDateString(),
+    ]);
+
+    $term = AcademicTerm::factory()->create([
+        'academic_year_id' => $year->id,
+        'start_date' => now()->startOfMonth()->toDateString(),
+        'end_date' => now()->endOfMonth()->toDateString(),
+    ]);
+
+    $base = [
+        'teaching_assignment_id' => $context['teachingAssignment']->id,
+        'academic_term_id' => $term->id,
+        'exam_type' => Examination::TYPE_TERM_EXAMINATION,
+        'exam_date' => now()->toDateString(),
+        'maximum_marks' => 100,
+        'pass_marks' => 40,
+    ];
+
+    $this->actingAs($context['admin'])
+        ->post(route('examinations.store'), [
+            ...$base,
+            'title' => 'First Scheduled Examination',
+            'start_time' => '09:00',
+            'end_time' => '11:00',
+        ])
+        ->assertSessionHasNoErrors();
+
+    $this->actingAs($context['admin'])
+        ->from(route('examinations.create'))
+        ->post(route('examinations.store'), [
+            ...$base,
+            'title' => 'Overlapping Scheduled Examination',
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+        ])
+        ->assertSessionHasErrors('start_time');
+
+    expect(
+        Examination::query()
+            ->whereIn('title', [
+                'First Scheduled Examination',
+                'Overlapping Scheduled Examination',
+            ])
+            ->count()
+    )->toBe(1);
+});
+
+it('preserves examination scheduling when an edit omits scheduling fields', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $classYear = (int) ($context['academicClass']->academic_year ?? now()->year);
+
+    $year = AcademicYear::factory()->create([
+        'year' => $classYear,
+        'name' => 'Academic Year '.$classYear,
+        'start_date' => sprintf('%d-01-01', $classYear),
+        'end_date' => sprintf('%d-12-31', $classYear),
+    ]);
+
+    $termStart = sprintf('%d-03-01', $classYear);
+    $termEnd = sprintf('%d-06-30', $classYear);
+    $examDate = sprintf('%d-04-15', $classYear);
+
+    $term = AcademicTerm::factory()->create([
+        'academic_year_id' => $year->id,
+        'start_date' => $termStart,
+        'end_date' => $termEnd,
+    ]);
+
+    $examination = makeExaminationManagementExamination(
+        $context,
+        [
+            'academic_term_id' => $term->id,
+            'exam_date' => $examDate,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]
+    );
+
+    $response = $this->actingAs($context['admin'])
+        ->put(route('examinations.update', $examination), [
+            'teaching_assignment_id' => $context['teachingAssignment']->id,
+            'title' => 'Updated Examination Title',
+            'exam_type' => $examination->exam_type,
+            'exam_date' => $examDate,
+            'maximum_marks' => 100,
+            'pass_marks' => 40,
+        ]);
+
+    $response->assertSessionHasNoErrors();
+    $response->assertRedirect();
+
+    $saved = $examination->fresh();
+
+    expect($saved->title)->toBe('Updated Examination Title')
+        ->and($saved->academic_term_id)->toBe($term->id)
+        ->and($saved->exam_date->toDateString())->toBe($examDate)
+        ->and($saved->start_time)->toBe('09:00:00')
+        ->and($saved->end_time)->toBe('11:00:00');
+});
+
+it('displays academic term and time inputs when creating examinations', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $this->actingAs($context['admin'])
+        ->get(route('examinations.create'))
+        ->assertOk()
+        ->assertSee('name="academic_term_id"', false)
+        ->assertSee('name="start_time"', false)
+        ->assertSee('name="end_time"', false);
+});
+
+it('preserves examination scheduling values on the edit form', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $year = AcademicYear::factory()->create([
+        'year' => now()->year,
+        'name' => 'Academic Year '.now()->year,
+        'start_date' => now()->startOfYear()->toDateString(),
+        'end_date' => now()->endOfYear()->toDateString(),
+    ]);
+
+    $term = AcademicTerm::factory()->create([
+        'academic_year_id' => $year->id,
+        'start_date' => now()->startOfMonth()->toDateString(),
+        'end_date' => now()->endOfMonth()->toDateString(),
+    ]);
+
+    $examination = makeExaminationManagementExamination($context, [
+        'academic_term_id' => $term->id,
+        'exam_date' => now()->toDateString(),
+        'start_time' => '09:00:00',
+        'end_time' => '11:00:00',
+    ]);
+
+    $this->actingAs($context['admin'])
+        ->get(route('examinations.edit', $examination))
+        ->assertOk()
+        ->assertSee('name="academic_term_id"', false)
+        ->assertSee('value="09:00"', false)
+        ->assertSee('value="11:00"', false)
+        ->assertSee($term->name);
+});
+
+it('displays examination scheduling details', function (): void {
+    $context = makeExaminationManagementContext();
+
+    $examination = makeExaminationManagementExamination($context, [
+        'start_time' => '09:00:00',
+        'end_time' => '11:00:00',
+    ]);
+
+    $this->actingAs($context['admin'])
+        ->get(route('examinations.show', $examination))
+        ->assertOk()
+        ->assertSee('Academic Term')
+        ->assertSee('Start Time')
+        ->assertSee('End Time')
+        ->assertSee('09:00')
+        ->assertSee('11:00');
 });

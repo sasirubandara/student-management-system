@@ -11,6 +11,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExaminationController;
 use App\Http\Controllers\ExaminationResultController;
+use App\Http\Controllers\ExaminationTimetableController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
@@ -525,6 +526,12 @@ Route::middleware(['auth', 'active', 'auth.session'])->group(function () {
 
     Route::post('/examinations', [ExaminationController::class, 'store'])
         ->name('examinations.store');
+
+    // Class-based examination timetable
+    Route::get(
+        '/examinations/classes/{academicClass}/timetable',
+        [ExaminationTimetableController::class, 'show']
+    )->name('examinations.classes.timetable');
 
     Route::get('/examinations/{examination}/edit', [ExaminationController::class, 'edit'])
         ->name('examinations.edit');

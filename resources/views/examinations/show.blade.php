@@ -81,6 +81,40 @@
                 </div>
 
                 <div>
+                    <strong>Academic Term</strong>
+
+                    <p>
+                        @if ($examination->academicTerm)
+                            {{ $examination->academicTerm->academicYear->name }}
+                            —
+                            {{ $examination->academicTerm->name }}
+                        @else
+                            Not assigned
+                        @endif
+                    </p>
+                </div>
+
+                <div>
+                    <strong>Start Time</strong>
+
+                    <p>
+                        {{ $examination->start_time
+                            ? substr($examination->start_time, 0, 5)
+                            : 'Not scheduled' }}
+                    </p>
+                </div>
+
+                <div>
+                    <strong>End Time</strong>
+
+                    <p>
+                        {{ $examination->end_time
+                            ? substr($examination->end_time, 0, 5)
+                            : 'Not scheduled' }}
+                    </p>
+                </div>
+
+                <div>
                     <strong>Teacher</strong>
 
                     <p>

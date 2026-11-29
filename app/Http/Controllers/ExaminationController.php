@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicClass;
+use App\Models\AcademicTerm;
 use App\Models\Examination;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
@@ -10,6 +11,7 @@ use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
 use App\Services\AuditLogger;
+use App\Services\Examinations\ExaminationSchedulingService;
 use App\Services\GradeCalculator;
 use App\Services\NotificationService;
 use Illuminate\Database\Eloquent\Builder;
@@ -25,7 +27,7 @@ use Illuminate\View\View;
 class ExaminationController extends Controller
 {
     /**
-     * Display the examination directory.
+- Display the examination directory.
      */
     public function index(Request $request): View
     {
@@ -199,7 +201,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Display the examination creation form.
+- Display the examination creation form.
      */
     public function create(): View
     {
@@ -207,18 +209,26 @@ class ExaminationController extends Controller
 
         $teachingAssignments = $this->activeTeachingAssignments();
 
+        $academicTerms = AcademicTerm::query()
+            ->with('academicYear')
+            ->orderBy('start_date')
+            ->orderBy('term_number')
+            ->get();
+
         return view('examinations.create', compact(
-            'teachingAssignments'
+            'teachingAssignments',
+            'academicTerms'
         ));
     }
 
     /**
-     * Store a newly created examination.
+- Store a newly created examination.
      */
     public function store(
         Request $request,
         AuditLogger $auditLogger,
-        NotificationService $notificationService
+        NotificationService $notificationService,
+        ExaminationSchedulingService $schedulingService
     ): RedirectResponse {
         Gate::authorize('create', Examination::class);
 
@@ -227,6 +237,11 @@ class ExaminationController extends Controller
                 'required',
                 'integer',
                 'exists:teaching_assignments,id',
+            ],
+            'academic_term_id' => [
+                'nullable',
+                'integer',
+                'exists:academic_terms,id',
             ],
             'title' => [
                 'required',
@@ -240,6 +255,15 @@ class ExaminationController extends Controller
             'exam_date' => [
                 'required',
                 'date',
+            ],
+            'start_time' => [
+                'nullable',
+                'date_format:H:i',
+            ],
+            'end_time' => [
+                'nullable',
+                'date_format:H:i',
+                'after:start_time',
             ],
             'maximum_marks' => [
                 'required',
@@ -262,71 +286,83 @@ class ExaminationController extends Controller
 
         $this->validatePassMarks($validated);
 
-        $this->findActiveTeachingAssignment(
-            (int) $validated['teaching_assignment_id']
-        );
-
-        $this->ensureNoDuplicateExamination($validated);
-
         $actor = $request->user();
 
-        $examination = DB::transaction(function () use (
+        $examination = $schedulingService->run(
             $validated,
-            $actor,
-            $auditLogger,
-            $notificationService
-        ): Examination {
-            $examination = Examination::create([
-                ...$validated,
-                'created_by' => $actor->id,
-            ]);
+            function () use (
+                $validated,
+                $actor,
+                $auditLogger,
+                $notificationService
+            ): Examination {
+                $this->findActiveTeachingAssignment(
+                    (int) $validated['teaching_assignment_id']
+                );
 
-            // Record examination creation in the audit log.
-            $auditLogger->record(
-                'examination.created',
-                $examination,
-                [
-                    'changed_fields' => [
-                        ...array_keys($validated),
-                        'created_by',
-                    ],
-                ]
-            );
+                $this->ensureNoDuplicateExamination($validated);
 
-            // Load related records for the notification message.
-            $examination->load([
-                'teachingAssignment.teacher',
-                'teachingAssignment.academicClass',
-                'teachingAssignment.subject',
-            ]);
+                $saveAttributes = $validated;
 
-            $assignment = $examination->teachingAssignment;
+                // Normalize form times for consistent database storage.
+                foreach (['start_time', 'end_time'] as $field) {
+                    if (! empty($saveAttributes[$field])) {
+                        $saveAttributes[$field] .= ':00';
+                    }
+                }
 
-            $examType = ucwords(
-                str_replace('_', ' ', $examination->exam_type)
-            );
+                $examination = Examination::create([
+                    ...$saveAttributes,
+                    'created_by' => $actor->id,
+                ]);
 
-            $examDate = $examination->exam_date->format('M d, Y');
+                // Record examination creation in the audit log.
+                $auditLogger->record(
+                    'examination.created',
+                    $examination,
+                    [
+                        'changed_fields' => [
+                            ...array_keys($validated),
+                            'created_by',
+                        ],
+                    ]
+                );
 
-            // Notify other active users.
-            $notificationService->notifyOtherActiveUsers(
-                actor: $actor,
-                event: 'examination.created',
-                title: 'New examination scheduled',
-                message: $examination->title
-                    .' ('.$examType.') for '
-                    .$assignment->academicClass->name
-                    .' — '
-                    .$assignment->subject->name
-                    .' is scheduled for '
-                    .$examDate
-                    .'.',
-                url: route('examinations.show', $examination),
-                icon: 'clipboard-check',
-            );
+                // Load related records for the notification message.
+                $examination->load([
+                    'teachingAssignment.teacher',
+                    'teachingAssignment.academicClass',
+                    'teachingAssignment.subject',
+                ]);
 
-            return $examination;
-        });
+                $assignment = $examination->teachingAssignment;
+
+                $examType = ucwords(
+                    str_replace('_', ' ', $examination->exam_type)
+                );
+
+                $examDate = $examination->exam_date->format('M d, Y');
+
+                // Notify other active users.
+                $notificationService->notifyOtherActiveUsers(
+                    actor: $actor,
+                    event: 'examination.created',
+                    title: 'New examination scheduled',
+                    message: $examination->title
+                        .' ('.$examType.') for '
+                        .$assignment->academicClass->name
+                        .' — '
+                        .$assignment->subject->name
+                        .' is scheduled for '
+                        .$examDate
+                        .'.',
+                    url: route('examinations.show', $examination),
+                    icon: 'clipboard-check',
+                );
+
+                return $examination;
+            }
+        );
 
         return redirect()
             ->route('examinations.show', $examination)
@@ -334,7 +370,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Display an examination and its results.
+- Display an examination and its results.
      */
     public function show(Examination $examination): View
     {
@@ -344,6 +380,7 @@ class ExaminationController extends Controller
             'teachingAssignment.teacher',
             'teachingAssignment.academicClass',
             'teachingAssignment.subject',
+            'academicTerm.academicYear',
             'creator',
             'results.studentEnrollment.student',
         ]);
@@ -369,7 +406,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Display the examination editing form.
+- Display the examination editing form.
      */
     public function edit(Examination $examination): View
     {
@@ -379,19 +416,27 @@ class ExaminationController extends Controller
 
         $teachingAssignments = $this->activeTeachingAssignments();
 
+        $academicTerms = AcademicTerm::query()
+            ->with('academicYear')
+            ->orderBy('start_date')
+            ->orderBy('term_number')
+            ->get();
+
         return view('examinations.edit', compact(
             'examination',
-            'teachingAssignments'
+            'teachingAssignments',
+            'academicTerms'
         ));
     }
 
     /**
-     * Update an examination.
+- Update an examination, preserving results and scheduling integrity.
      */
     public function update(
         Request $request,
         Examination $examination,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        ExaminationSchedulingService $schedulingService
     ): RedirectResponse {
         Gate::authorize('update', $examination);
 
@@ -400,6 +445,12 @@ class ExaminationController extends Controller
                 'required',
                 'integer',
                 'exists:teaching_assignments,id',
+            ],
+            'academic_term_id' => [
+                'sometimes',
+                'nullable',
+                'integer',
+                'exists:academic_terms,id',
             ],
             'title' => [
                 'required',
@@ -413,6 +464,16 @@ class ExaminationController extends Controller
             'exam_date' => [
                 'required',
                 'date',
+            ],
+            'start_time' => [
+                'sometimes',
+                'nullable',
+                'date_format:H:i',
+            ],
+            'end_time' => [
+                'sometimes',
+                'nullable',
+                'date_format:H:i',
             ],
             'maximum_marks' => [
                 'required',
@@ -435,110 +496,149 @@ class ExaminationController extends Controller
 
         $this->validatePassMarks($validated);
 
-        $this->findActiveTeachingAssignment(
-            (int) $validated['teaching_assignment_id']
-        );
+        // The service validates the full intended schedule under
+        // the calendar and timetable transaction locks.
+        $schedulingService->run(
+            function () use ($examination, $validated): array {
+                // Read the latest persisted state under the shared locks.
+                $current = Examination::query()
+                    ->whereKey($examination->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $this->ensureNoDuplicateExamination(
-            $validated,
-            $examination
-        );
+                return array_replace([
+                    'academic_term_id' => $current->academic_term_id,
+                    'teaching_assignment_id' => $current->teaching_assignment_id,
+                    'exam_date' => $current->exam_date->toDateString(),
+                    'start_time' => $current->start_time === null
+                        ? null
+                        : substr($current->start_time, 0, 5),
+                    'end_time' => $current->end_time === null
+                        ? null
+                        : substr($current->end_time, 0, 5),
+                ], $validated);
+            },
+            function () use (
+                $examination,
+                $validated,
+                $auditLogger
+            ): void {
+                $lockedExamination = Examination::query()
+                    ->whereKey($examination->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        $hasResults = $examination->results()->exists();
+                $this->findActiveTeachingAssignment(
+                    (int) $validated['teaching_assignment_id']
+                );
 
-        if (
-            $hasResults
-            && (int) $validated['teaching_assignment_id']
-                !== (int) $examination->teaching_assignment_id
-        ) {
-            throw ValidationException::withMessages([
-                'teaching_assignment_id' => 'The teaching assignment cannot be changed after examination results have been recorded.',
-            ]);
-        }
+                $this->ensureNoDuplicateExamination(
+                    $validated,
+                    $lockedExamination
+                );
 
-        $highestRecordedMark = $examination->results()
-            ->max('marks_obtained');
+                $hasResults = $lockedExamination->results()->exists();
 
-        if (
-            $highestRecordedMark !== null
-            && (float) $validated['maximum_marks']
-                < (float) $highestRecordedMark
-        ) {
-            throw ValidationException::withMessages([
-                'maximum_marks' => 'Maximum marks cannot be lower than an already recorded result.',
-            ]);
-        }
-
-        DB::transaction(function () use (
-            $examination,
-            $validated,
-            $auditLogger
-        ): void {
-            $examination->fill($validated);
-
-            $changedFields = array_keys($examination->getDirty());
-
-            // There is nothing to audit when the examination is unchanged.
-            if ($changedFields === []) {
-                return;
-            }
-
-            $previousMaximumMarks = $examination->getOriginal('maximum_marks');
-
-            $maximumMarksChanged = in_array(
-                'maximum_marks',
-                $changedFields,
-                true
-            );
-
-            $examination->save();
-
-            $gradesRecalculated = 0;
-
-            /*
-             * Recalculate existing grades if maximum marks change.
-             */
-            if ($maximumMarksChanged) {
-                $calculator = app(GradeCalculator::class);
-
-                $results = $examination->results()->get();
-
-                $gradesRecalculated = $results->count();
-
-                $results->each(function ($result) use (
-                    $calculator,
-                    $validated
-                ): void {
-                    $result->update([
-                        'grade' => $calculator->calculate(
-                            $result->marks_obtained,
-                            $validated['maximum_marks']
-                        ),
+                if (
+                    $hasResults
+                    && (int) $validated['teaching_assignment_id']
+                        !== (int) $lockedExamination->teaching_assignment_id
+                ) {
+                    throw ValidationException::withMessages([
+                        'teaching_assignment_id' => 'The teaching assignment cannot be changed after examination results have been recorded.',
                     ]);
-                });
-            }
+                }
 
-            $properties = [
-                'changed_fields' => $changedFields,
-            ];
+                $highestRecordedMark = $lockedExamination
+                    ->results()
+                    ->max('marks_obtained');
 
-            if ($maximumMarksChanged) {
-                $properties['changes'] = [
-                    'maximum_marks' => [
-                        'old' => $previousMaximumMarks,
-                        'new' => $validated['maximum_marks'],
-                    ],
+                if (
+                    $highestRecordedMark !== null
+                    && (float) $validated['maximum_marks']
+                        < (float) $highestRecordedMark
+                ) {
+                    throw ValidationException::withMessages([
+                        'maximum_marks' => 'Maximum marks cannot be lower than an already recorded result.',
+                    ]);
+                }
+
+                $saveAttributes = $validated;
+
+                foreach (['start_time', 'end_time'] as $field) {
+                    if (! empty($saveAttributes[$field])) {
+                        $saveAttributes[$field] .= ':00';
+                    }
+                }
+
+                $lockedExamination->fill($saveAttributes);
+
+                $changedFields = array_keys(
+                    $lockedExamination->getDirty()
+                );
+
+                if ($changedFields === []) {
+                    return;
+                }
+
+                $previousMaximumMarks = $lockedExamination
+                    ->getOriginal('maximum_marks');
+
+                $maximumMarksChanged = in_array(
+                    'maximum_marks',
+                    $changedFields,
+                    true
+                );
+
+                $lockedExamination->save();
+
+                $gradesRecalculated = 0;
+
+                if ($maximumMarksChanged) {
+                    $calculator = app(GradeCalculator::class);
+
+                    $results = $lockedExamination
+                        ->results()
+                        ->get();
+
+                    $gradesRecalculated = $results->count();
+
+                    $results->each(function ($result) use (
+                        $calculator,
+                        $validated
+                    ): void {
+                        $result->update([
+                            'grade' => $calculator->calculate(
+                                $result->marks_obtained,
+                                $validated['maximum_marks']
+                            ),
+                        ]);
+                    });
+                }
+
+                $properties = [
+                    'changed_fields' => $changedFields,
                 ];
 
-                $properties['grades_recalculated'] = $gradesRecalculated;
-            }
+                if ($maximumMarksChanged) {
+                    $properties['changes'] = [
+                        'maximum_marks' => [
+                            'old' => $previousMaximumMarks,
+                            'new' => $validated['maximum_marks'],
+                        ],
+                    ];
 
-            $auditLogger->record(
-                'examination.updated',
-                $examination,
-                $properties
-            );
-        });
+                    $properties['grades_recalculated'] = $gradesRecalculated;
+                }
+
+                $auditLogger->record(
+                    'examination.updated',
+                    $lockedExamination,
+                    $properties
+                );
+            },
+            $examination
+        );
 
         return redirect()
             ->route('examinations.show', $examination)
@@ -546,7 +646,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Delete an examination that has no results.
+- Delete an examination that has no results.
      */
     public function destroy(
         Examination $examination,
@@ -602,7 +702,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Retrieve active teaching assignments.
+- Retrieve active teaching assignments.
      */
     private function activeTeachingAssignments(): Collection
     {
@@ -626,7 +726,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Find an active teaching assignment or reject the request.
+- Find an active teaching assignment or reject the request.
      */
     private function findActiveTeachingAssignment(
         int $teachingAssignmentId
@@ -654,7 +754,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Ensure pass marks do not exceed maximum marks.
+- Ensure pass marks do not exceed maximum marks.
      */
     private function validatePassMarks(array $validated): void
     {
@@ -671,7 +771,7 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Prevent duplicate examinations for an assignment, title, and date.
+- Prevent duplicate examinations for an assignment, title, and date.
      */
     private function ensureNoDuplicateExamination(
         array $validated,

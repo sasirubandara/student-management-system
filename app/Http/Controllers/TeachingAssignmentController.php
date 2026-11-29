@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicClass;
+use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
@@ -22,7 +23,7 @@ use Illuminate\View\View;
 class TeachingAssignmentController extends Controller
 {
     /**
-     * Display teaching assignments with optional search.
+- Display teaching assignments with optional search.
      */
     public function index(Request $request): View
     {
@@ -63,7 +64,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Display the teaching assignment creation form.
+- Display the teaching assignment creation form.
      */
     public function create(): View
     {
@@ -92,7 +93,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Store a new teaching assignment.
+- Store a new teaching assignment.
      */
     public function store(
         Request $request,
@@ -158,7 +159,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Display an individual teaching assignment.
+- Display an individual teaching assignment.
      */
     public function show(TeachingAssignment $teachingAssignment): View
     {
@@ -176,7 +177,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Display the teaching assignment editing form.
+- Display the teaching assignment editing form.
      */
     public function edit(TeachingAssignment $teachingAssignment): View
     {
@@ -212,7 +213,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Update a teaching assignment without invalidating timetables.
+- Update a teaching assignment without invalidating timetables.
      */
     public function update(
         Request $request,
@@ -291,6 +292,10 @@ class TeachingAssignmentController extends Controller
                 )
                 ->exists();
 
+            $hasExaminations = Examination::query()
+                ->where('teaching_assignment_id', $lockedAssignment->id)
+                ->exists();
+
             $relationshipChanged = array_intersect(
                 $changedFields,
                 [
@@ -300,11 +305,15 @@ class TeachingAssignmentController extends Controller
                 ]
             ) !== [];
 
-            if ($hasTimetableEntries && $relationshipChanged) {
+            if (
+                $relationshipChanged
+                && ($hasTimetableEntries || $hasExaminations)
+            ) {
                 throw ValidationException::withMessages([
-                    'teacher_id' => 'This teaching assignment has scheduled lessons. '
-                        .'Remove its timetable entries before changing '
-                        .'the teacher, academic class, or subject.',
+                    'teacher_id' => 'This teaching assignment is referenced by '
+                        .'scheduled lessons or examinations. Its teacher, '
+                        .'academic class, and subject cannot be changed '
+                        .'while those records exist.',
                 ]);
             }
 
@@ -339,7 +348,7 @@ class TeachingAssignmentController extends Controller
     }
 
     /**
-     * Remove an unused teaching assignment safely.
+- Remove an unused teaching assignment safely.
      */
     public function destroy(
         TeachingAssignment $teachingAssignment,
@@ -364,10 +373,16 @@ class TeachingAssignmentController extends Controller
                 )
                 ->exists();
 
-            if ($hasTimetableEntries) {
+            $hasExaminations = Examination::query()
+                ->where('teaching_assignment_id', $lockedAssignment->id)
+                ->exists();
+
+            if ($hasTimetableEntries || $hasExaminations) {
                 throw ValidationException::withMessages([
-                    'teaching_assignment_id' => 'This teaching assignment has scheduled lessons. '
-                        .'Remove its timetable entries before deleting it.',
+                    'teaching_assignment_id' => 'This teaching assignment is '
+                        .'referenced by scheduled lessons or examinations. '
+                        .'Those academic records must be resolved before '
+                        .'the assignment can be deleted.',
                 ]);
             }
 

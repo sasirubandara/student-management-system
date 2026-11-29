@@ -237,6 +237,21 @@
 
                             <td>
                                 {{ $examination->teachingAssignment->academicClass->name }}
+
+                                @if (
+                                    ! $examination->teachingAssignment
+                                        ->academicClass->trashed()
+                                )
+                                    <div>
+                                        <a href="{{ route(
+                                            'examinations.classes.timetable',
+                                            $examination->teachingAssignment
+                                                ->academicClass
+                                        ) }}">
+                                            View Timetable
+                                        </a>
+                                    </div>
+                                @endif
                             </td>
 
                             <td>

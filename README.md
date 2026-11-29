@@ -2,7 +2,7 @@
 
 [![Laravel CI](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml)
 
-A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
+A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, examination timetable and scheduling integration, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
 
 This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows.
 
@@ -139,6 +139,7 @@ Concurrent MySQL tests on a **separate local InnoDB database** exercised two com
 - Archive teachers using soft deletes.
 - View archived teacher records.
 - Restore archived teachers.
+- Prevent deactivation or archiving when upcoming fully scheduled examinations depend on the teacher.
 
 Teacher records are maintained separately from system user accounts. Teacher profiles contain personal information, contact information, and employment information.
 
@@ -159,6 +160,7 @@ The academic-calendar module registers academic years and their terms, with vali
 - View terms associated with an academic year in term-number order.
 - Reject duplicate term numbers within the same year, date ranges outside the parent year, and overlapping terms within that year.
 - Allow consecutive terms without overlapping dates.
+- Prevent updates that would move existing term-linked examinations outside the term boundaries.
 
 **Permissions, integrity, and compatibility**
 
@@ -182,6 +184,8 @@ For detailed business rules, implementation notes, and limitations, see [Academi
 - Paginate academic class records.
 - Update academic class information.
 - Archive academic classes using soft deletes.
+- Prevent changing a class's academic year when it has examination records.
+- Prevent deactivating or archiving a class with upcoming fully scheduled examinations.
 
 **Academic Calendar Integration**
 
@@ -207,6 +211,7 @@ See [Academic Calendar Documentation](docs/academic-calendar.md) for the calenda
 - Paginate subject records.
 - Update subject information.
 - Archive subjects using soft deletes.
+- Prevent archiving a subject with upcoming fully scheduled examinations.
 
 ### Class-Subject Assignment
 
@@ -218,6 +223,7 @@ See [Academic Calendar Documentation](docs/academic-calendar.md) for the calenda
 - Prevent duplicate subject assignments using validation and a database unique constraint.
 - Prevent inactive or archived subjects from being newly assigned.
 - Preserve subject assignment records when related subjects or classes are archived.
+- Prevent detaching a class-subject relationship while upcoming fully scheduled examinations depend on it.
 
 **Class-subject relationship**
 
@@ -238,6 +244,7 @@ Each assignment connects one academic class with one subject. A unique database 
 - Prevent duplicate assignments for the same teacher, academic class, and subject.
 - Require the subject to already be assigned to the selected academic class.
 - Reject inactive or archived teachers, academic classes, and subjects when creating or updating assignments.
+- Prevent changing or removing teaching assignments referenced by examination records, including historical and unscheduled examinations.
 
 **Teaching assignment relationship and duplicate prevention**
 
@@ -349,6 +356,26 @@ Each examination result connects an examination to a student enrollment. A uniqu
 The application calculates grades on the server using the grading scale configured in `config/examinations.php`. Grades are determined from the percentage of marks obtained relative to the examination's maximum marks.
 
 Foreign-key restrictions protect examinations, student enrollments, and historical examination results against accidental deletion of related records.
+
+**Examination timetable and scheduling integration**
+
+- Optionally associate examinations with a registered academic term and start/end times. Existing unscheduled examinations remain supported, without requiring a backfill.
+- Require the academic term, start time, and end time together for scheduled examinations; validate time ordering and the examination date against term boundaries.
+- Require the academic term's year to match the teaching assignment's academic class year, with an active, non-archived teacher, class, and subject and a valid class-subject relationship.
+- Reject overlapping scheduled examinations for the same academic class or teacher on the same date. Adjacent, non-overlapping periods are allowed.
+- Create and reschedule examinations through the existing examination-management workflow, including the option to clear all scheduling fields together. When legacy update requests omit scheduling fields, the saved schedule is preserved.
+- Show scheduled examination details in examination views and provide an authorized, class-specific examination timetable, ordered by date and time, with academic-term filtering. The timetable excludes unscheduled examinations and rejects terms from a different class year.
+- Preserve examination and result history. Prevent incompatible class-year changes whenever examination records depend on the class, and prevent changes to a referenced teaching assignment's relationships or its deletion even for unscheduled or historical examinations.
+- Prevent deactivation or archival of teachers, classes, and subjects, and removal of class-subject associations, when upcoming fully scheduled examinations depend on them.
+- Reject academic-term date updates that would exclude any examination linked to that term, including historical examinations.
+
+**Scheduling storage and transaction integrity**
+
+The existing `examinations` table gains nullable `academic_term_id`, `start_time`, and `end_time` columns through a backward-compatible migration; `academic_term_id` references `academic_terms` with restricted deletion. Scheduling uses the existing `ExaminationSchedulingService`, `AcademicCalendarTransaction`, and `TimetableTransaction`. Participating scheduling writes acquire the calendar lock before the timetable lock, validate conflicts within the transaction, and then perform the write. This prevents conflicting state in participating application workflows; a database unique index alone does not enforce arbitrary overlapping time ranges.
+
+**MySQL concurrency verification and limitations**
+
+On an isolated local MySQL 8.0.36/InnoDB database, targeted feature tests and independent PHP-worker experiments verified both shared row locks and three scheduling races: overlapping examinations for the same class, overlapping examinations involving the same teacher across different classes, and a creation competing with an overlapping reschedule. The observed results committed only valid schedules and rejected conflicting operations. These are selected local experiments, not permanent cross-process regression tests or proof of every possible interleaving. Direct database writers or other application paths that bypass the shared transaction protocol are not covered by this guarantee.
 
 ### Academic Reports
 
@@ -632,6 +659,7 @@ Administrators can:
 | Remove empty attendance sessions | Yes | No |
 | Remove individual attendance records | Yes | No |
 | View examinations | Yes | Yes |
+| View class examination timetables | Yes | Yes |
 | View academic reports | Yes | Yes |
 | View archived student academic reports | Yes | No |
 | Export active student academic reports (PDF/XLSX) | Yes | Yes |
@@ -888,6 +916,27 @@ Run the examination management feature tests:
 php artisan test tests/Feature/ExaminationManagementTest.php
 ```
 
+Run examination scheduling and class timetable tests:
+
+```bash
+php artisan test tests/Feature/ExaminationSchedulingDatabaseTest.php
+php artisan test tests/Feature/ExaminationSchedulingServiceTest.php
+php artisan test tests/Feature/ExaminationSchedulingUpdateHttpTest.php
+php artisan test tests/Feature/ExaminationClassTimetableTest.php
+```
+
+Run examination-related academic and relationship integrity tests:
+
+```bash
+php artisan test tests/Feature/ExaminationAcademicClassIntegrityTest.php
+php artisan test tests/Feature/ExaminationAcademicRelationshipIntegrityTest.php
+php artisan test tests/Feature/ExaminationTeacherIntegrityTest.php
+php artisan test tests/Feature/ExaminationSubjectIntegrityTest.php
+php artisan test tests/Feature/ExaminationTeachingAssignmentIntegrityTest.php
+```
+
+These suites cover optional scheduling, term and time validation, class/teacher conflicts, timetable permissions and filters, legacy examination compatibility, rescheduling, and linked-record safeguards. Automated tests use the in-memory SQLite configuration by default. Selected local MySQL feature tests and independent-process scheduling races were additionally verified using an isolated database; temporary credentials and worker scripts are not committed.
+
 Run the academic class management and calendar integration tests:
 
 ```bash
@@ -935,13 +984,13 @@ php artisan test tests/Feature/AcademicReportsTest.php
 
 The academic-report test suite covers authentication, archived-student authorization, valid and invalid filters, audit metadata, empty exports, records beyond browser pagination, and XLSX formula-injection protection.
 
-**Memory note for local testing:** PDF/XLSX generation can require more memory than the default PHP CLI limit. A temporary 512 MB CLI memory allowance can be used if necessary:
+**Memory note for local testing:** PDF/XLSX exports can require more memory than the default PHP CLI limit. In the November 29, 2026 local verification, `php -d memory_limit=512M artisan test` encountered a 128 MB child-process memory limit while generating an XLSX report. Invoking Pest directly worked:
 
 ```powershell
-php -d memory_limit=512M artisan test
+php -d memory_limit=512M vendor/bin/pest
 ```
 
-The setting applies only to that PHP invocation and is **not** an established production memory requirement. On **November 28, 2026**, the full local regression suite for the Academic Timetable and Scheduling feature branch passed **756 tests and 2,742 assertions** with `php -d memory_limit=512M artisan test`. Laravel Pint passed on **225 files**; `git diff --check`, `composer validate`, `composer check-platform-reqs`, and the Vite production build also passed. The nine timetable routes were registered. These are local results from `feature/academic-timetable-scheduling`, not a claim that this feature has merged into `main`. An optional frontend optimization notice did not prevent the build. Review resource consumption with representative dataset sizes before production deployment.
+On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These local results do not imply that Issue #53 is merged or deployed. The 512 MB allowance is a testing workaround, not a measured production requirement. Revalidate the full suite after the final documentation changes and check CI after pushing the branch.
 
 Run the application settings and localization tests:
 
@@ -1088,7 +1137,7 @@ git switch -c feature/your-feature-name
 
 ## Project Roadmap
 
-The following are potential future development milestones. Academic Year and Term Management, Academic Class and Calendar Integration, and Student Promotion and Academic Progression are documented as implemented features. Academic Timetable and Scheduling Management has also been implemented and locally verified on `feature/academic-timetable-scheduling`; its final commit, pull request, and merge are separate steps. Feature-branch verification does not imply that those changes are present on `main`. See [the academic-calendar documentation](docs/academic-calendar.md).
+Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, and Academic Timetable and Scheduling Management are implemented features. Examination Timetable and Scheduling Integration is implemented and locally verified on `feature/examination-timetable-scheduling`; its final commit, pull request, and merge are separate steps. Feature-branch verification does not imply that these latest changes are present on `main`. See [the academic-calendar documentation](docs/academic-calendar.md).
 
 ### Advanced Features
 
@@ -1098,7 +1147,7 @@ The following are potential future development milestones. Academic Year and Ter
 ### Further Quality Improvements
 
 - Performance testing and memory optimization for large PDF/XLSX exports.
-- Additional automated test coverage, including repeatable cross-process MySQL timetable concurrency tests and both lock-acquisition orderings.
+- Additional automated test coverage, including repeatable cross-process MySQL timetable and examination concurrency tests, rescheduling races, and lock-ordering scenarios.
 - Make timetable test factories generate matching academic-term and class-year relationships by default.
 - Application security improvements.
 - Database backup and recovery.
@@ -1121,6 +1170,7 @@ student-management-system/
 │   ├── Policies/
 │   └── Services/
 │       ├── AcademicCalendar/
+│       ├── Examinations/
 │       ├── Reports/
 │       ├── StudentEnrollments/
 │       ├── StudentPromotions/
@@ -1139,6 +1189,7 @@ student-management-system/
 │       ├── academic-terms/
 │       ├── academic-classes/
 │       ├── audit-logs/
+│       ├── examinations/
 │       ├── student-promotions/
 │       ├── reports/
 │       │   └── exports/
@@ -1183,6 +1234,8 @@ student-management-system/
 - Preserve UTC timestamps and historical academic data when display preferences change.
 - Reject overlapping academic-year and term periods and use transactional calendar writes with audit logging.
 - Reject overlapping class and teacher lessons within an academic term, protect scheduled dependencies through participating write paths, and record timetable changes transactionally.
+- Reject overlapping scheduled examinations for the same class or teacher; enforce compatible academic terms and time ranges under shared calendar and timetable transaction locks.
+- Protect future examination schedules from incompatible changes to teachers, classes, subjects, and class-subject relationships, and preserve historical examination relationships and term boundaries.
 - Validate class timetable term filters against the class academic year while allowing teacher schedules to span academic years.
 - Preserve the existing numeric academic-year fields when introducing new calendar records. Require registered years for newly created classes and year changes while allowing unchanged historical years during class edits.
 - Allow only active administrators to create promotions, while allowing authorized staff to view progression history.
@@ -1198,17 +1251,17 @@ student-management-system/
 
 ## Project Status
 
-**Current status:** Academic timetable and scheduling management (locally verified on the feature branch), student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
+**Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration (locally verified on the current feature branch), student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
 
 Academic years and terms can be created and updated by active administrators and viewed by active staff. Calendar date validation prevents overlapping years and terms, and the calendar integrates with Application Settings without replacing existing numeric year identifiers. Calendar writes and audit events use shared database transactions. The academic-class/calendar integration offers registered-year selection for new and changed class-year assignments while retaining unchanged historical values and showing registered calendar details on class profiles. See [Academic Calendar Documentation](docs/academic-calendar.md).
 
-The application supports administrator-controlled teacher management, many-to-many relationships between academic classes and subjects, teacher assignments to class-subject combinations, weekly academic timetables with class/teacher overlap protection and read-only staff access, subject-based attendance recording, examination scheduling, student examination results, configurable grade calculation, a dashboard with academic and attendance summaries, and read-only academic reporting.
+The application supports administrator-controlled teacher management, many-to-many relationships between academic classes and subjects, teacher assignments to class-subject combinations, weekly academic timetables with class/teacher overlap protection and read-only staff access, subject-based attendance recording, optional examination scheduling by term and time, class examination timetable views, student examination results, configurable grade calculation, a dashboard with academic and attendance summaries, and read-only academic reporting.
 
 Student records can be imported and exported using CSV files. The import functionality validates individual records, identifies duplicates, and reports row-level errors while allowing valid records to be imported. The export functionality supports active student records and current search criteria, with protection against spreadsheet formula injection.
 
 Student document management allows administrators and staff to upload, view, and download documents associated with student profiles according to their permissions. Supported formats include PDF, JPG, JPEG, and PNG, with a maximum upload size of 5 MB. Documents are stored using generated filenames in private storage. Document downloads enforce authentication and student ownership checks, while document deletion is restricted to administrators.
 
-The timetable module provides term-specific weekly schedules for classes and teachers, with administrator-only scheduling changes and staff read access. It rejects conflicting class or teacher lessons, protects related records against incompatible edits, and audits committed timetable changes. Targeted independent-process MySQL checks have verified selected concurrency scenarios, without claiming exhaustive concurrency safety.
+The timetable module provides term-specific weekly lesson schedules for classes and teachers, with administrator-only scheduling changes and staff read access. It rejects conflicting class or teacher lessons, protects related records against incompatible edits, and audits committed timetable changes. The examination scheduling integration additionally provides term-filtered class examination timetables, rejects class and teacher examination conflicts, and protects associated academic records. Targeted independent-process MySQL checks verified selected lesson and examination concurrency scenarios, without claiming exhaustive concurrency safety.
 
 The dashboard displays summary cards, enrollment and attendance status totals, upcoming examinations, and recent student, enrollment, and attendance records. Archived student and teacher counts are visible to administrators only.
 
@@ -1226,7 +1279,9 @@ Advanced search and filtering, dashboard analytics, and the enhanced Notificatio
 
 The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation, a configured academic year is preselected in new class forms only when registered, and notification timestamps use the selected display preferences.
 
-Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, academic-report export security and completeness, student-promotion rules, historical-record preservation, and integration regression coverage. The most recent reported full local run on **November 28, 2026** passed **756 tests (2,742 assertions)** with a temporary 512 MB PHP CLI memory allowance; Laravel Pint passed **225 files**. Composer validation, platform checks, and the Vite production build passed. Separate local MySQL/InnoDB concurrency experiments exercised competing promotions as well as timetable lock contention, conflicting timetable creations, teacher deactivation against scheduling, and calendar renumbering against class creation; the observed outcomes preserved relevant records and audit counts. These results describe local verification of the Academic Timetable and Scheduling feature branch; independent browser smoke testing, full cross-process test automation, the final commit, and merge remain separate steps.
+Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the latest reported full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. Final README review, fresh validation, a single feature commit, pull request, CI verification, and merge remain separate steps for Issue #53.
+
+**Current examination feature branch:** `feature/examination-timetable-scheduling` (GitHub Issue #53; implementation locally verified, final commit and merge pending).
 
 ---
 

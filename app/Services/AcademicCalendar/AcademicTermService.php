@@ -4,6 +4,7 @@ namespace App\Services\AcademicCalendar;
 
 use App\Models\AcademicTerm;
 use App\Models\AcademicYear;
+use App\Models\Examination;
 use Closure;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -91,6 +92,32 @@ class AcademicTermService
                     $validated,
                     $term
                 );
+
+                $hasExaminationsOutsideNewDates = Examination::query()
+                    ->where('academic_term_id', $term->id)
+                    ->where(function ($query) use ($validated): void {
+                        $query
+                            ->whereDate(
+                                'exam_date',
+                                '<',
+                                $validated['start_date']
+                            )
+                            ->orWhereDate(
+                                'exam_date',
+                                '>',
+                                $validated['end_date']
+                            );
+                    })
+                    ->exists();
+
+                if ($hasExaminationsOutsideNewDates) {
+                    throw ValidationException::withMessages([
+                        'start_date' => 'The proposed academic term dates '
+                            .'would exclude existing examinations. '
+                            .'Keep the term boundaries consistent with '
+                            .'its examination records.',
+                    ]);
+                }
 
                 $term->fill($validated);
 
