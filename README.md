@@ -2,7 +2,7 @@
 
 [![Laravel CI](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml)
 
-A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, examination timetable and scheduling integration, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
+A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, examination timetable and scheduling integration, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, a versioned read-only REST API with Laravel Sanctum token authentication, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
 
 This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows.
 
@@ -565,6 +565,34 @@ Audit logging is designed to avoid unnecessarily storing sensitive information.
 
 Audit entries retain their activity history when an associated user account or audited record is deleted, subject to the application's database relationships.
 
+### REST API and Secure Token Authentication
+
+The application provides a **versioned, read-only JSON REST API** at `/api/v1`, using Laravel Sanctum personal access tokens. It is intended for authenticated academic directory access, not public registration or unrestricted data access.
+
+- Issue seven-day personal access tokens to **active administrator and staff** accounts after credential verification; rate-limit token issuance to five requests per minute.
+- Authenticate API calls with a bearer token, independently of the browser's session-based login.
+- Retrieve approved account information and revoke the current token without invalidating other tokens.
+- Require an active, eligible account and the token's `read` ability for academic directory endpoints, alongside the existing resource policies.
+- Provide paginated, read-only directories for students, teachers, academic classes, and subjects.
+- Support validated `search`, `status`, `page`, and `per_page` parameters; academic classes additionally support `academic_year` filtering.
+- Apply a default page size of 15 and a maximum of 100 records per page; exclude soft-deleted records.
+- Explicitly select response fields through Laravel API Resources, excluding student/teacher contact information and other unnecessary personal details.
+- Return JSON authentication, authorization, and validation errors; do not expose academic write routes.
+
+**API endpoints**
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/auth/token` | Validate credentials and issue a token |
+| `GET` | `/api/v1/auth/me` | Get the authenticated account's approved fields |
+| `POST` | `/api/v1/auth/logout` | Revoke the current bearer token |
+| `GET` | `/api/v1/students` | List students |
+| `GET` | `/api/v1/teachers` | List teachers |
+| `GET` | `/api/v1/academic-classes` | List academic classes |
+| `GET` | `/api/v1/subjects` | List subjects |
+
+For request bodies, response fields, query parameters, and safe local-development examples, see [REST API Documentation](docs/rest-api.md).
+
 ### Authentication and Authorization
 
 - Secure user login and logout.
@@ -601,6 +629,9 @@ Administrators can:
 
 | Feature | Administrator | Staff |
 |---|:---:|:---:|
+| Obtain an API token (active accounts) | Yes | Yes |
+| Read academic REST API directories (`read` token required) | Yes | Yes |
+| Modify academic records through the REST API | No | No |
 | View student records | Yes | Yes |
 | Register students | Yes | Yes |
 | View student profiles | Yes | Yes |
@@ -692,6 +723,7 @@ Administrators can:
 |---|---|
 | PHP 8.4 or later | Backend programming language |
 | Laravel 13 | Backend web framework |
+| Laravel Sanctum 4 | API personal access token authentication |
 | MySQL / SQLite | Relational databases |
 | Blade | Server-side templating |
 | HTML5 | Web page structure |
@@ -858,6 +890,14 @@ Run a specific test file:
 php artisan test tests/Feature/UserManagementTest.php
 ```
 
+Run the REST API authentication and academic directory tests:
+
+```bash
+php artisan test tests/Feature/Api/V1
+```
+
+These tests cover token issuance and revocation, account eligibility, token abilities, API-only authentication, response-field restrictions, validated filtering and pagination, and rejection of unsupported academic write requests. The completed REST API feature includes 63 automated tests, covering the additional account-role eligibility checks. The full application regression suite passed 866 tests (3,069 assertions) on November 29, 2026.
+
 Run the student enrollment feature tests:
 
 ```bash
@@ -990,7 +1030,7 @@ The academic-report test suite covers authentication, archived-student authoriza
 php -d memory_limit=512M vendor/bin/pest
 ```
 
-On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These local results do not imply that Issue #53 is merged or deployed. The 512 MB allowance is a testing workaround, not a measured production requirement. Revalidate the full suite after the final documentation changes and check CI after pushing the branch.
+On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. Check CI after pushing the branch.
 
 Run the application settings and localization tests:
 
@@ -1137,11 +1177,10 @@ git switch -c feature/your-feature-name
 
 ## Project Roadmap
 
-Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, and Academic Timetable and Scheduling Management are implemented features. Examination Timetable and Scheduling Integration is implemented and locally verified on `feature/examination-timetable-scheduling`; its final commit, pull request, and merge are separate steps. Feature-branch verification does not imply that these latest changes are present on `main`. See [the academic-calendar documentation](docs/academic-calendar.md).
+Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, and Examination Timetable and Scheduling Integration are implemented features. The REST API foundation is implemented and undergoing final documentation review on `feature/rest-api-foundation-authentication` (Issue #55); changes are not considered merged into `main` until the pull request passes CI and is merged. See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
 
 ### Advanced Features
 
-- REST API and API authentication.
 - Expanded report branding and date-format integration.
 
 ### Further Quality Improvements
@@ -1164,6 +1203,7 @@ student-management-system/
 │   ├── Http/
 │   │   ├── Controllers/
 │   │   ├── Middleware/
+│   │   ├── Resources/
 │   │   └── Requests/
 │   ├── Notifications/
 │   ├── Models/
@@ -1199,7 +1239,8 @@ student-management-system/
 │       └── students/
 │           └── documents/
 ├── docs/
-│   └── academic-calendar.md
+│   ├── academic-calendar.md
+│   └── rest-api.md
 ├── routes/
 ├── storage/
 │   └── app/
@@ -1218,7 +1259,12 @@ student-management-system/
 ## Privacy and Security
 
 - Only synthetic student and teacher information should be used in development and demonstrations.
-- Never commit passwords, API keys, database credentials, or other environment secrets.
+- Never commit passwords, API tokens, database credentials, or other environment secrets.
+- Require active administrator or staff accounts for API token issuance and continued token use.
+- Require authenticated bearer tokens with the `read` ability and existing resource policy authorization for API directories.
+- Expire API tokens after seven days, support revocation, and limit token issuance requests.
+- Restrict REST API responses to explicitly approved fields; do not expose student or teacher contact information in directory responses.
+- Use HTTPS for production API traffic; keep actual bearer tokens out of repository examples and logs.
 - Use strong passwords for administrator accounts.
 - Store student documents in private storage rather than publicly accessible directories.
 - Generate unique filenames for uploaded documents.
@@ -1251,7 +1297,7 @@ student-management-system/
 
 ## Project Status
 
-**Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration (locally verified on the current feature branch), student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
+**Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation (implemented on the current feature branch; ready for pull request and CI verification), student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
 
 Academic years and terms can be created and updated by active administrators and viewed by active staff. Calendar date validation prevents overlapping years and terms, and the calendar integrates with Application Settings without replacing existing numeric year identifiers. Calendar writes and audit events use shared database transactions. The academic-class/calendar integration offers registered-year selection for new and changed class-year assignments while retaining unchanged historical values and showing registered calendar details on class profiles. See [Academic Calendar Documentation](docs/academic-calendar.md).
 
@@ -1279,9 +1325,11 @@ Advanced search and filtering, dashboard analytics, and the enhanced Notificatio
 
 The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation, a configured academic year is preselected in new class forms only when registered, and notification timestamps use the selected display preferences.
 
-Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the latest reported full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. Final README review, fresh validation, a single feature commit, pull request, CI verification, and merge remain separate steps for Issue #53.
+The REST API offers read-only, paginated academic directories and token-management endpoints under /api/v1. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the read token ability, and existing resource policies. API Resources expose only approved fields. All 63 REST API tests passed as part of the complete application regression suite, which successfully executed 866 tests and 3,069 assertions on November 29, 2026.
 
-**Current examination feature branch:** `feature/examination-timetable-scheduling` (GitHub Issue #53; implementation locally verified, final commit and merge pending).
+Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the pre-API full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. Documentation review, a single feature commit, pull request, CI verification, and merge remain separate steps for **Issue #55**.
+
+**Current REST API feature branch:** `feature/rest-api-foundation-authentication` (GitHub Issue #55; implementation and full regression testing completed, pull request, CI verification, and merge remaining).
 
 ---
 
