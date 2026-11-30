@@ -8,11 +8,11 @@ use App\Exports\StudentAcademicReportExport;
 use App\Models\AttendanceSession;
 use App\Models\Examination;
 use App\Models\Student;
-use App\Services\ApplicationSettingsService;
 use App\Services\AuditLogger;
 use App\Services\Reports\AttendanceReportService;
 use App\Services\Reports\ExaminationReportService;
 use App\Services\Reports\ReportFilterService;
+use App\Services\Reports\ReportPresentationService;
 use App\Services\Reports\StudentAcademicReportService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -26,7 +26,7 @@ class ReportExportController extends Controller
     public function studentPdf(
         Student $student,
         StudentAcademicReportService $reports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         if ($student->trashed()) {
@@ -35,14 +35,10 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
-        $data = $reports->forExport($student);
-
-        $data['institutionName'] = $settings->get(
-            'institution_name',
-            config('app.name')
+        $data = array_merge(
+            $reports->forExport($student),
+            $this->presentationData($presentation)
         );
-
-        $data['generatedAt'] = now()->format('Y-m-d H:i');
 
         $filename = 'student-academic-report-'.$student->id.'.pdf';
 
@@ -73,20 +69,22 @@ class ReportExportController extends Controller
     }
 
     /**
-     * Export a filtered attendance report as PDF.
+- Export a filtered attendance report as PDF.
      */
     public function attendancePdf(
         Request $request,
         ReportFilterService $reportFilters,
         AttendanceReportService $attendanceReports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
 
         $filters = $reportFilters->validate($request);
 
-        $filterLabels = $reportFilters->displayLabels($filters);
+        $filterLabels = $presentation->filterLabels(
+            $reportFilters->displayLabels($filters)
+        );
 
         $sessionsQuery = $attendanceReports->sessionsQuery($filters);
 
@@ -100,23 +98,19 @@ class ReportExportController extends Controller
         $attendanceSummary = $attendanceReports
             ->attendanceSummary($filters);
 
-        $institutionName = $settings->get(
-            'institution_name',
-            config('app.name')
-        );
-
-        $generatedAt = now()->format('Y-m-d H:i');
+        $presentationData = $this->presentationData($presentation);
 
         $pdfContent = Pdf::loadView(
             'reports.exports.attendance-pdf',
-            compact(
-                'sessions',
-                'totalSessions',
-                'attendanceSummary',
-                'filters',
-                'filterLabels',
-                'institutionName',
-                'generatedAt'
+            array_merge(
+                compact(
+                    'sessions',
+                    'totalSessions',
+                    'attendanceSummary',
+                    'filters',
+                    'filterLabels'
+                ),
+                $presentationData
             )
         )
             ->setPaper('a4', 'landscape')
@@ -142,20 +136,22 @@ class ReportExportController extends Controller
     }
 
     /**
-     * Export a filtered examination report as PDF.
+- Export a filtered examination report as PDF.
      */
     public function examinationsPdf(
         Request $request,
         ReportFilterService $reportFilters,
         ExaminationReportService $examinationReports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
 
         $filters = $reportFilters->validate($request);
 
-        $filterLabels = $reportFilters->displayLabels($filters);
+        $filterLabels = $presentation->filterLabels(
+            $reportFilters->displayLabels($filters)
+        );
 
         $examinationsQuery = $examinationReports
             ->examinationsQuery($filters);
@@ -169,23 +165,19 @@ class ReportExportController extends Controller
 
         $gradeSummary = $examinationReports->gradeSummary($filters);
 
-        $institutionName = $settings->get(
-            'institution_name',
-            config('app.name')
-        );
-
-        $generatedAt = now()->format('Y-m-d H:i');
+        $presentationData = $this->presentationData($presentation);
 
         $pdfContent = Pdf::loadView(
             'reports.exports.examination-pdf',
-            compact(
-                'examinations',
-                'totalExaminations',
-                'gradeSummary',
-                'filters',
-                'filterLabels',
-                'institutionName',
-                'generatedAt'
+            array_merge(
+                compact(
+                    'examinations',
+                    'totalExaminations',
+                    'gradeSummary',
+                    'filters',
+                    'filterLabels'
+                ),
+                $presentationData
             )
         )
             ->setPaper('a4', 'landscape')
@@ -211,12 +203,12 @@ class ReportExportController extends Controller
     }
 
     /**
-     * Export a student's complete academic history as XLSX.
+- Export a student's complete academic history as XLSX.
      */
     public function studentExcel(
         Student $student,
         StudentAcademicReportService $reports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         if ($student->trashed()) {
@@ -225,14 +217,10 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
-        $data = $reports->forExport($student);
-
-        $data['institutionName'] = $settings->get(
-            'institution_name',
-            config('app.name')
+        $data = array_merge(
+            $reports->forExport($student),
+            $this->presentationData($presentation)
         );
-
-        $data['generatedAt'] = now()->format('Y-m-d H:i');
 
         $content = Excel::raw(
             new StudentAcademicReportExport($data),
@@ -260,20 +248,22 @@ class ReportExportController extends Controller
     }
 
     /**
-     * Export filtered attendance records as an Excel workbook.
+- Export filtered attendance records as an Excel workbook.
      */
     public function attendanceExcel(
         Request $request,
         ReportFilterService $reportFilters,
         AttendanceReportService $attendanceReports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
 
         $filters = $reportFilters->validate($request);
 
-        $filterLabels = $reportFilters->displayLabels($filters);
+        $filterLabels = $presentation->filterLabels(
+            $reportFilters->displayLabels($filters)
+        );
 
         $sessionsQuery = $attendanceReports
             ->sessionsQuery($filters);
@@ -288,18 +278,16 @@ class ReportExportController extends Controller
         $attendanceSummary = $attendanceReports
             ->attendanceSummary($filters);
 
-        $data = [
-            'sessions' => $sessions,
-            'totalSessions' => $totalSessions,
-            'attendanceSummary' => $attendanceSummary,
-            'filters' => $filters,
-            'filterLabels' => $filterLabels,
-            'institutionName' => $settings->get(
-                'institution_name',
-                config('app.name')
-            ),
-            'generatedAt' => now()->format('Y-m-d H:i'),
-        ];
+        $data = array_merge(
+            [
+                'sessions' => $sessions,
+                'totalSessions' => $totalSessions,
+                'attendanceSummary' => $attendanceSummary,
+                'filters' => $filters,
+                'filterLabels' => $filterLabels,
+            ],
+            $this->presentationData($presentation)
+        );
 
         $content = Excel::raw(
             new AttendanceReportExport($data),
@@ -326,20 +314,22 @@ class ReportExportController extends Controller
     }
 
     /**
-     * Export filtered examinations as an Excel workbook.
+- Export filtered examinations as an Excel workbook.
      */
     public function examinationsExcel(
         Request $request,
         ReportFilterService $reportFilters,
         ExaminationReportService $examinationReports,
-        ApplicationSettingsService $settings,
+        ReportPresentationService $presentation,
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
 
         $filters = $reportFilters->validate($request);
 
-        $filterLabels = $reportFilters->displayLabels($filters);
+        $filterLabels = $presentation->filterLabels(
+            $reportFilters->displayLabels($filters)
+        );
 
         $examinationsQuery = $examinationReports
             ->examinationsQuery($filters);
@@ -354,18 +344,16 @@ class ReportExportController extends Controller
         $gradeSummary = $examinationReports
             ->gradeSummary($filters);
 
-        $data = [
-            'examinations' => $examinations,
-            'totalExaminations' => $totalExaminations,
-            'gradeSummary' => $gradeSummary,
-            'filters' => $filters,
-            'filterLabels' => $filterLabels,
-            'institutionName' => $settings->get(
-                'institution_name',
-                config('app.name')
-            ),
-            'generatedAt' => now()->format('Y-m-d H:i'),
-        ];
+        $data = array_merge(
+            [
+                'examinations' => $examinations,
+                'totalExaminations' => $totalExaminations,
+                'gradeSummary' => $gradeSummary,
+                'filters' => $filters,
+                'filterLabels' => $filterLabels,
+            ],
+            $this->presentationData($presentation)
+        );
 
         $content = Excel::raw(
             new ExaminationReportExport($data),
@@ -391,5 +379,23 @@ class ReportExportController extends Controller
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /**
+- Build shared presentation data for PDF and Excel reports.
+     *
+- @return array<string, mixed>
+     */
+    private function presentationData(
+        ReportPresentationService $presentation
+    ): array {
+        $metadata = $presentation->metadata();
+
+        return [
+            'branding' => $metadata['branding'],
+            'institutionName' => $metadata['branding']['institution_name'],
+            'generatedAt' => $metadata['generated_at'],
+            'dateFormatter' => $presentation,
+        ];
     }
 }

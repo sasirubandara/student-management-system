@@ -10,7 +10,7 @@
             color: #1f2937;
         }
 
-        h1, h2 {
+        h2 {
             color: #1e3a8a;
         }
 
@@ -30,6 +30,15 @@
         .subtitle {
             text-align: center;
             color: #64748b;
+            font-size: 9px;
+            line-height: 1.6;
+        }
+
+        .report-title {
+            margin-top: 12px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #1e3a8a;
         }
 
         table {
@@ -63,7 +72,21 @@
     <h1>{{ $institutionName }}</h1>
 
     <div class="subtitle">
-        Student Academic Report
+        @if (!empty($branding['institution_address']))
+            <div>{{ $branding['institution_address'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_email']))
+            <div>{{ $branding['institution_email'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_phone']))
+            <div>{{ $branding['institution_phone'] }}</div>
+        @endif
+
+        <div class="report-title">
+            Student Academic Report
+        </div>
     </div>
 
     <p>
@@ -106,7 +129,11 @@
                     <td>
                         {{ $enrollment->academicClass?->name ?? 'N/A' }}
                     </td>
-                    <td>{{ $enrollment->enrollment_date }}</td>
+                    <td>
+                        {{ $enrollment->enrollment_date
+                            ? $dateFormatter->date($enrollment->enrollment_date)
+                            : 'N/A' }}
+                    </td>
                     <td>{{ ucfirst($enrollment->status) }}</td>
                 </tr>
             @empty
@@ -140,7 +167,11 @@
             @forelse ($attendanceRecords as $record)
                 <tr>
                     <td>
-                        {{ $record->attendanceSession?->attendance_date ?? 'N/A' }}
+                        {{ $record->attendanceSession?->attendance_date
+                            ? $dateFormatter->date(
+                                $record->attendanceSession->attendance_date
+                            )
+                            : 'N/A' }}
                     </td>
                     <td>
                         {{ $record->attendanceSession?->teachingAssignment?->subject?->name ?? 'N/A' }}

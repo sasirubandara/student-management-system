@@ -148,10 +148,8 @@ class DashboardController extends Controller
             'total_sessions' => AttendanceSession::count(),
 
             'sessions_this_month' => AttendanceSession::query()
-                ->whereBetween('attendance_date', [
-                    $attendanceStart,
-                    $attendanceEnd,
-                ])
+                ->whereDate('attendance_date', '>=', $attendanceStart)
+                ->whereDate('attendance_date', '<=', $attendanceEnd)
                 ->count(),
 
             'present' => (int) $attendanceStatusCounts->get(

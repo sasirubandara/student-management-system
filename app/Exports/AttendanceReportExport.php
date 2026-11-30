@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Exports\Concerns\AddsInstitutionContactColumns;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithTitle;
@@ -9,6 +10,8 @@ use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 
 class AttendanceReportExport extends StringValueBinder implements FromArray, WithCustomValueBinder, WithTitle
 {
+    use AddsInstitutionContactColumns;
+
     public function __construct(
         private readonly array $data
     ) {}
@@ -62,7 +65,9 @@ class AttendanceReportExport extends StringValueBinder implements FromArray, Wit
             $teacher = $assignment?->teacher;
 
             $rows[] = [
-                $session->attendance_date?->format('Y-m-d') ?? '',
+                $session->attendance_date
+                    ? $data['dateFormatter']->date($session->attendance_date)
+                    : '',
                 $assignment?->academicClass?->name ?? 'Unavailable',
                 $assignment?->subject?->name ?? 'Unavailable',
                 $teacher
@@ -80,6 +85,9 @@ class AttendanceReportExport extends StringValueBinder implements FromArray, Wit
             $rows[] = ['No attendance sessions match these filters.'];
         }
 
-        return $rows;
+        return $this->addInstitutionContactColumns(
+            $rows,
+            $data['branding']
+        );
     }
 }
