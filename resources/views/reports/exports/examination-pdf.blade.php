@@ -15,6 +15,23 @@
         h1 { font-size: 18px; margin-bottom: 5px; }
         h2 { font-size: 13px; margin-top: 20px; }
 
+        .report-header {
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #ddd;
+        }
+
+        .report-header h1 {
+            margin-bottom: 4px;
+        }
+
+        .report-title {
+            font-size: 14px;
+            font-weight: bold;
+            margin-top: 8px;
+            margin-bottom: 4px;
+        }
+
         .metadata { color: #555; margin-bottom: 15px; }
 
         table {
@@ -36,23 +53,38 @@
     </style>
 </head>
 <body>
-    <h1>{{ $institutionName }}</h1>
-    <h2>Examination Report</h2>
+    <header class="report-header">
+        <h1>{{ $institutionName }}</h1>
 
-    <div class="metadata">
-        Generated: {{ $generatedAt }}
-    </div>
+        @if (!empty($branding['institution_address']))
+            <div>{{ $branding['institution_address'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_email']))
+            <div>{{ $branding['institution_email'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_phone']))
+            <div>{{ $branding['institution_phone'] }}</div>
+        @endif
+
+        <h2 class="report-title">Examination Report</h2>
+
+        <div class="metadata">
+            Generated: {{ $generatedAt }}
+        </div>
+    </header>
 
     <h2>Applied Filters</h2>
     <p>
-        Class ID: {{ $filters['academic_class_id'] ?? 'All' }}
+        Class: {{ $filterLabels['academic_class'] }}
         |
-        Subject ID: {{ $filters['subject_id'] ?? 'All' }}
+        Subject: {{ $filterLabels['subject'] }}
     </p>
     <p>
-        From: {{ $filters['start_date'] ?? 'Any' }}
+        From: {{ $filterLabels['start_date'] }}
         |
-        To: {{ $filters['end_date'] ?? 'Any' }}
+        To: {{ $filterLabels['end_date'] }}
     </p>
 
     <h2>Examination Summary</h2>
@@ -110,7 +142,11 @@
                     <td>
                         {{ ucwords(str_replace('_', ' ', $examination->exam_type)) }}
                     </td>
-                    <td>{{ $examination->exam_date?->format('Y-m-d') }}</td>
+                    <td>
+                        {{ $examination->exam_date
+                            ? $dateFormatter->date($examination->exam_date)
+                            : '—' }}
+                    </td>
                     <td>{{ $assignment?->academicClass?->name ?? 'Unavailable' }}</td>
                     <td>{{ $assignment?->subject?->name ?? 'Unavailable' }}</td>
                     <td>

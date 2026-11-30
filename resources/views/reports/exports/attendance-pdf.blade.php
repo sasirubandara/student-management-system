@@ -30,6 +30,33 @@
             margin-bottom: 15px;
         }
 
+        .report-header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .report-header h1 {
+            margin-bottom: 5px;
+            color: #1e3a8a;
+        }
+
+        .report-header > div {
+            line-height: 1.6;
+        }
+
+        .report-title {
+            margin-top: 12px;
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #1e3a8a;
+        }
+
+        .report-header .metadata {
+            margin-bottom: 0;
+            font-size: 9px;
+            color: #64748b;
+        }
+
         table {
             width: 100%;
             border-collapse: collapse;
@@ -58,12 +85,27 @@
 </head>
 <body>
 
-    <h1>{{ $institutionName }}</h1>
-    <h2>Attendance Report</h2>
+    <header class="report-header">
+        <h1>{{ $institutionName }}</h1>
 
-    <div class="metadata">
-        Generated: {{ $generatedAt }}
-    </div>
+        @if (!empty($branding['institution_address']))
+            <div>{{ $branding['institution_address'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_email']))
+            <div>{{ $branding['institution_email'] }}</div>
+        @endif
+
+        @if (!empty($branding['institution_phone']))
+            <div>{{ $branding['institution_phone'] }}</div>
+        @endif
+
+        <h2 class="report-title">Attendance Report</h2>
+
+        <div class="metadata">
+            Generated: {{ $generatedAt }}
+        </div>
+    </header>
 
     <h2>Applied Filters</h2>
 
@@ -131,7 +173,9 @@
 
                 <tr>
                     <td>
-                        {{ $session->attendance_date?->format('Y-m-d') }}
+                        {{ $session->attendance_date
+                            ? $dateFormatter->date($session->attendance_date)
+                            : '—' }}
                     </td>
 
                     <td>

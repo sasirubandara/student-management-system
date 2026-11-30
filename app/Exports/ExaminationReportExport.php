@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Exports\Concerns\AddsInstitutionContactColumns;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithTitle;
@@ -9,6 +10,8 @@ use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 
 class ExaminationReportExport extends StringValueBinder implements FromArray, WithCustomValueBinder, WithTitle
 {
+    use AddsInstitutionContactColumns;
+
     public function __construct(
         private readonly array $data
     ) {}
@@ -73,7 +76,9 @@ class ExaminationReportExport extends StringValueBinder implements FromArray, Wi
             $rows[] = [
                 $examination->title,
                 ucwords(str_replace('_', ' ', $examination->exam_type)),
-                $examination->exam_date?->format('Y-m-d') ?? '',
+                $examination->exam_date
+                    ? $data['dateFormatter']->date($examination->exam_date)
+                    : '',
                 $assignment?->academicClass?->name ?? 'Unavailable',
                 $assignment?->subject?->name ?? 'Unavailable',
                 $teacher
@@ -89,6 +94,9 @@ class ExaminationReportExport extends StringValueBinder implements FromArray, Wi
             $rows[] = ['No examinations match these filters.'];
         }
 
-        return $rows;
+        return $this->addInstitutionContactColumns(
+            $rows,
+            $data['branding']
+        );
     }
 }

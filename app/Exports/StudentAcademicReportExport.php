@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Exports\Concerns\AddsInstitutionContactColumns;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Maatwebsite\Excel\Concerns\WithTitle;
@@ -9,6 +10,8 @@ use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 
 class StudentAcademicReportExport extends StringValueBinder implements FromArray, WithCustomValueBinder, WithTitle
 {
+    use AddsInstitutionContactColumns;
+
     public function __construct(
         private readonly array $data
     ) {}
@@ -50,7 +53,9 @@ class StudentAcademicReportExport extends StringValueBinder implements FromArray
             $rows[] = [
                 $enrollment->academicClass?->name ?? 'Unavailable',
                 $enrollment->academicClass?->code ?? '',
-                $enrollment->enrollment_date?->format('Y-m-d') ?? '',
+                $enrollment->enrollment_date
+                    ? $data['dateFormatter']->date($enrollment->enrollment_date)
+                    : '',
                 $enrollment->status,
             ];
         }
@@ -80,8 +85,11 @@ class StudentAcademicReportExport extends StringValueBinder implements FromArray
             $teacher = $assignment?->teacher;
 
             $rows[] = [
-                $attendance->attendanceSession
-                    ?->attendance_date?->format('Y-m-d') ?? '',
+                $attendance->attendanceSession?->attendance_date
+                    ? $data['dateFormatter']->date(
+                        $attendance->attendanceSession->attendance_date
+                    )
+                    : '',
                 $assignment?->academicClass?->name ?? 'Unavailable',
                 $assignment?->subject?->name ?? 'Unavailable',
                 $teacher
@@ -113,7 +121,9 @@ class StudentAcademicReportExport extends StringValueBinder implements FromArray
 
             $rows[] = [
                 $exam?->title ?? 'Unavailable',
-                $exam?->exam_date?->format('Y-m-d') ?? '',
+                $exam?->exam_date
+                    ? $data['dateFormatter']->date($exam->exam_date)
+                    : '',
                 $assignment?->academicClass?->name ?? 'Unavailable',
                 $assignment?->subject?->name ?? 'Unavailable',
                 $result->marks_obtained,
@@ -123,6 +133,9 @@ class StudentAcademicReportExport extends StringValueBinder implements FromArray
             ];
         }
 
-        return $rows;
+        return $this->addInstitutionContactColumns(
+            $rows,
+            $data['branding']
+        );
     }
 }

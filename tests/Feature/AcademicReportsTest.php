@@ -11,8 +11,10 @@ use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
 use App\Models\User;
+use App\Services\ApplicationSettingsService;
 use App\Services\Reports\StudentAcademicReportService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -1693,3 +1695,331 @@ it('exports valid PDF and Excel reports when no academic records exist', functio
         }
     }
 });
+
+it('includes configured institution contacts in Excel exports', function (
+    string $routeName
+): void {
+    $settings = app(ApplicationSettingsService::class);
+
+    $settings->clearCache();
+
+    $settings->update([
+        'institution_name' => 'Example Academy',
+        'institution_email' => 'office@example.test',
+        'institution_phone' => '+94 11 234 5678',
+        'institution_address' => 'Colombo, Sri Lanka',
+    ]);
+
+    $records = makeAcademicReportsTestContext();
+
+    $url = $routeName === 'reports.students.export.excel'
+        ? route($routeName, $records['student'])
+        : route($routeName);
+
+    $path = tempnam(sys_get_temp_dir(), 'sms_branding_');
+
+    try {
+        $response = $this->actingAs($records['staff'])
+            ->get($url);
+
+        $response->assertOk();
+
+        file_put_contents($path, $response->getContent());
+
+        $workbook = IOFactory::load($path);
+
+        try {
+            $sheet = $workbook->getActiveSheet();
+
+            expect($sheet->getCell('A1')->getValue())
+                ->toBe('Example Academy');
+
+            expect($sheet->getCell('D1')->getValue())
+                ->toBe('Institution Email');
+
+            expect($sheet->getCell('E1')->getValue())
+                ->toBe('office@example.test');
+
+            expect($sheet->getCell('D2')->getValue())
+                ->toBe('Institution Phone');
+
+            expect($sheet->getCell('E2')->getValue())
+                ->toBe('+94 11 234 5678');
+
+            expect($sheet->getCell('D3')->getValue())
+                ->toBe('Institution Address');
+
+            expect($sheet->getCell('E3')->getValue())
+                ->toBe('Colombo, Sri Lanka');
+
+            expect($sheet->getCell('E1')->getDataType())
+                ->toBe(DataType::TYPE_STRING);
+        } finally {
+            $workbook->disconnectWorksheets();
+        }
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+
+        $settings->clearCache();
+    }
+})->with([
+    'student academic report' => [
+        'reports.students.export.excel',
+    ],
+    'attendance report' => [
+        'reports.attendance.export.excel',
+    ],
+    'examination report' => [
+        'reports.examinations.export.excel',
+    ],
+]);
+
+it('uses configured dates in filtered academic Excel reports', function (
+    string $reportType
+): void {
+    $settings = app(ApplicationSettingsService::class);
+
+    $settings->clearCache();
+
+    $settings->update([
+        'date_format' => 'd/m/Y',
+        'timezone' => 'Asia/Colombo',
+    ]);
+
+    $records = makeAcademicReportsTestContext();
+
+    $date = today()->subDays(2)->toDateString();
+
+    $expectedDate = CarbonImmutable::parse(
+        $date,
+        'UTC'
+    )->format('d/m/Y');
+
+    if ($reportType === 'attendance') {
+        $session = AttendanceSession::create([
+            'teaching_assignment_id' => $records['teachingAssignment']->id,
+            'attendance_date' => $date,
+            'created_by' => $records['staff']->id,
+        ]);
+
+        $session->studentAttendances()->create([
+            'student_enrollment_id' => $records['enrollment']->id,
+            'status' => StudentAttendance::STATUS_PRESENT,
+        ]);
+
+        $routeName = 'reports.attendance.export.excel';
+    } else {
+        Examination::create([
+            'teaching_assignment_id' => $records['teachingAssignment']->id,
+            'title' => 'Date Formatting Examination',
+            'exam_type' => Examination::TYPE_QUIZ,
+            'exam_date' => $date,
+            'maximum_marks' => '100.00',
+            'pass_marks' => '40.00',
+            'created_by' => $records['staff']->id,
+        ]);
+
+        $routeName = 'reports.examinations.export.excel';
+    }
+
+    $response = $this->actingAs($records['staff'])
+        ->get(route($routeName, [
+            'academic_class_id' => $records['academicClass']->id,
+            'subject_id' => $records['subject']->id,
+            'start_date' => $date,
+            'end_date' => $date,
+        ]));
+
+    $response->assertOk();
+
+    $path = tempnam(sys_get_temp_dir(), 'sms_dates_');
+
+    try {
+        file_put_contents($path, $response->getContent());
+
+        $workbook = IOFactory::load($path);
+
+        try {
+            $rows = $workbook->getActiveSheet()->toArray();
+
+            $fromDateRows = array_values(array_filter(
+                $rows,
+                fn (array $row): bool => ($row[0] ?? null) === 'From Date'
+            ));
+
+            $toDateRows = array_values(array_filter(
+                $rows,
+                fn (array $row): bool => ($row[0] ?? null) === 'To Date'
+            ));
+
+            expect($fromDateRows)->toHaveCount(1);
+            expect($toDateRows)->toHaveCount(1);
+
+            expect($fromDateRows[0][1])->toBe($expectedDate);
+            expect($toDateRows[0][1])->toBe($expectedDate);
+
+            if ($reportType === 'attendance') {
+                $matchingRows = array_filter(
+                    $rows,
+                    fn (array $row): bool => ($row[0] ?? null) === $expectedDate
+                        && ($row[1] ?? null)
+                            === $records['academicClass']->name
+                );
+            } else {
+                $matchingRows = array_filter(
+                    $rows,
+                    fn (array $row): bool => ($row[0] ?? null)
+                            === 'Date Formatting Examination'
+                        && ($row[2] ?? null) === $expectedDate
+                );
+            }
+
+            expect($matchingRows)->toHaveCount(1);
+        } finally {
+            $workbook->disconnectWorksheets();
+        }
+    } finally {
+        if (is_file($path)) {
+            unlink($path);
+        }
+
+        $settings->clearCache();
+    }
+})->with([
+    'attendance report' => ['attendance'],
+    'examination report' => ['examination'],
+]);
+
+it('renders configured branding and dates in academic PDF reports', function (
+    string $reportType
+): void {
+    $settings = app(ApplicationSettingsService::class);
+
+    $settings->clearCache();
+
+    $settings->update([
+        'institution_name' => 'Example Academy',
+        'institution_email' => 'office@example.test',
+        'institution_phone' => '+94 11 234 5678',
+        'institution_address' => 'Colombo, Sri Lanka',
+        'date_format' => 'd/m/Y',
+        'timezone' => 'Asia/Colombo',
+    ]);
+
+    $records = makeAcademicReportsTestContext();
+
+    $date = '2026-11-20';
+    $expectedDate = '20/11/2026';
+
+    if ($reportType === 'student') {
+        $viewName = 'reports.exports.student-pdf';
+
+        $url = route(
+            'reports.students.export.pdf',
+            $records['student']
+        );
+
+        $expectedDate = CarbonImmutable::parse(
+            $records['enrollment']->enrollment_date
+        )->format('d/m/Y');
+
+        $paper = 'portrait';
+    } elseif ($reportType === 'attendance') {
+        AttendanceSession::create([
+            'teaching_assignment_id' => $records['teachingAssignment']->id,
+            'attendance_date' => $date,
+            'created_by' => $records['staff']->id,
+        ]);
+
+        $viewName = 'reports.exports.attendance-pdf';
+
+        $url = route('reports.attendance.export.pdf', [
+            'academic_class_id' => $records['academicClass']->id,
+            'subject_id' => $records['subject']->id,
+            'start_date' => $date,
+            'end_date' => $date,
+        ]);
+
+        $paper = 'landscape';
+    } else {
+        Examination::create([
+            'teaching_assignment_id' => $records['teachingAssignment']->id,
+            'title' => 'PDF Formatting Examination',
+            'exam_type' => Examination::TYPE_QUIZ,
+            'exam_date' => $date,
+            'maximum_marks' => '100.00',
+            'pass_marks' => '40.00',
+            'created_by' => $records['staff']->id,
+        ]);
+
+        $viewName = 'reports.exports.examination-pdf';
+
+        $url = route('reports.examinations.export.pdf', [
+            'academic_class_id' => $records['academicClass']->id,
+            'subject_id' => $records['subject']->id,
+            'start_date' => $date,
+            'end_date' => $date,
+        ]);
+
+        $paper = 'landscape';
+    }
+
+    $pdf = Mockery::mock(Barryvdh\DomPDF\PDF::class);
+
+    $pdf->shouldReceive('setPaper')
+        ->once()
+        ->with('a4', $paper)
+        ->andReturnSelf();
+
+    $pdf->shouldReceive('output')
+        ->once()
+        ->andReturn('%PDF-1.4 test fixture');
+
+    Pdf::shouldReceive('loadView')
+        ->once()
+        ->with(
+            $viewName,
+            Mockery::on(function (array $data) use (
+                $viewName,
+                $expectedDate,
+                $records,
+                $reportType
+            ): bool {
+                expect($data['branding']['institution_name'])
+                    ->toBe('Example Academy');
+
+                $html = view($viewName, $data)->render();
+
+                expect($html)->toContain(
+                    'Example Academy',
+                    'office@example.test',
+                    '+94 11 234 5678',
+                    'Colombo, Sri Lanka',
+                    $expectedDate
+                );
+
+                if ($reportType !== 'student') {
+                    expect($html)->toContain(
+                        $records['academicClass']->name,
+                        $records['subject']->name
+                    );
+                }
+
+                return true;
+            })
+        )
+        ->andReturn($pdf);
+
+    $this->actingAs($records['staff'])
+        ->get($url)
+        ->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf');
+
+    $settings->clearCache();
+})->with([
+    'student PDF' => ['student'],
+    'attendance PDF' => ['attendance'],
+    'examination PDF' => ['examination'],
+]);

@@ -392,6 +392,11 @@ On an isolated local MySQL 8.0.36/InnoDB database, targeted feature tests and in
 - Download student academic reports as **PDF** or **Excel (XLSX)** files, including enrollment history, attendance, examination results, and summaries.
 - Download attendance reports as **PDF** or **XLSX**, filtered by academic class, subject, and inclusive date range.
 - Download examination reports as **PDF** or **XLSX**, using the same class, subject, and date filters.
+- Apply configured institution name and optional email, phone number, and address to PDF and XLSX report headers, omitting unset contact details.
+- Format enrollment, attendance, examination, and report filter dates using the institution's selected date format.
+- Display report generation timestamps using the configured timezone and date format.
+- Preserve calendar dates and normalized database query filters when display preferences change.
+- Use shared report presentation services across all six export formats.
 - Display human-readable class and subject names in filtered PDF and XLSX reports instead of database IDs.
 - Include all matching records in downloaded reports rather than limiting exports to the current browser pagination page.
 - Generate downloadable reports even when no records match the filters, with informative empty states.
@@ -411,6 +416,14 @@ Reports preserve historical context by displaying related archived classes, subj
 | Examination report | Yes | Yes | Academic class, subject, start date, end date |
 
 Exports use the same report-selection and validation services as the browser reports. An end date earlier than the start date is rejected. Successful PDF/XLSX generation is audited; an audit entry indicates a generated response, not confirmation that a user completed the download on their device.
+
+**Report branding and date presentation**
+
+Student, attendance, and examination reports support institution branding and configurable date presentation in both PDF and Excel (XLSX) downloads. The institution name and optional contact details are retrieved from Application Settings. PDF reports show the configured details in their headers, while XLSX reports place optional contact information in dedicated header columns without shifting existing report data.
+
+Calendar dates (including enrollment, attendance, examinations, and displayed filter dates) use the selected date format without timezone conversion. Report generation timestamps use the configured timezone. Attendance and examination filters retain their validated database values; only their displayed labels are formatted.
+
+Presentation preferences do not modify academic records, authorization rules, report selections, or export audit behavior. Untrusted spreadsheet text remains bound as strings.
 
 ### Dashboard and Statistics
 
@@ -484,13 +497,13 @@ Active administrators can manage institution-wide preferences through the **Sett
 
 | Setting | Description |
 |---|---|
-| Institution name | Configures authenticated navigation branding. |
-| Institution email | Optional institutional contact email. |
-| Institution phone | Optional contact number stored as a string. |
-| Institution address | Optional institutional address. |
+| Institution name | Configures authenticated navigation branding and PDF/XLSX academic report headers. |
+| Institution email | Optional institutional contact email displayed in academic report exports. |
+| Institution phone | Optional contact number stored as a string and displayed in academic report exports. |
+| Institution address | Optional institutional address displayed in academic report exports. |
 | Current academic year | Numeric preferred default for academic-class creation (2000–2100); registered calendar years are suggested. A class can only be created with a registered year. |
-| Timezone | Preferred timezone for notification timestamp display. |
-| Date format | Preferred date format for notification timestamps. |
+| Timezone | Preferred timezone for notification timestamps and academic report generation timestamps. |
+| Date format | Preferred date format for notification timestamps and academic report dates and timestamps. |
 
 **Storage, reliability and integration**
 
@@ -506,7 +519,7 @@ Active administrators can manage institution-wide preferences through the **Sett
 - Format dates and timestamps through the reusable `DateFormattingService` without changing Laravel's global timezone or stored UTC timestamps.
 - Provide a responsive settings form with accessible validation messages and keyboard focus indicators.
 
-Supported date formats are `Y-m-d`, `d/m/Y`, `m/d/Y`, `d M Y`, and `M d, Y`. Institution contact details are stored for future report and document integrations. Localization currently applies to notification timestamps, not every date in the application.
+Supported date formats are `Y-m-d`, `d/m/Y`, `m/d/Y`, `d M Y`, and `M d, Y`. Institution contact details are integrated into academic PDF and XLSX exports and remain available for future document integrations. Date and timezone preferences apply to notification timestamps and academic report presentation; other application dates are not universally localized.
 
 Infrastructure configuration, database credentials, and application encryption keys remain outside the settings module and must be managed through environment configuration. Cache invalidation is designed for the current application workflow; strict distributed cache consistency is not guaranteed.
 
@@ -870,7 +883,7 @@ After running the migrations and creating an administrator account, log in and s
 1. Enter the institution name and optional contact details.
 2. Configure the current academic year, timezone, and date format. Registered academic calendar years are suggested when available, but a registered year is not required.
 3. Select **Save Settings** to persist the changes.
-4. Verify the updated navigation branding, new academic class defaults, and notification timestamps.
+4. Verify the updated navigation branding, new academic class defaults, notification timestamps, and branding/date presentation in academic PDF and XLSX downloads.
 
 The initial settings record uses the default institution name, current calendar year, application timezone (`UTC`), and `Y-m-d` date format. No separate settings seeder is required. Staff can use the resulting application preferences but cannot access or modify the settings administration page.
 
@@ -1016,13 +1029,13 @@ Run the dashboard and statistics feature tests:
 php artisan test tests/Feature/DashboardTest.php
 ```
 
-Run the academic reports feature tests:
+Run the academic report and presentation integration tests:
 
-```bash
-php artisan test tests/Feature/AcademicReportsTest.php
+```powershell
+php -d memory_limit=512M vendor/bin/pest tests/Feature/AcademicReportsTest.php tests/Feature/ReportPresentationServiceTest.php tests/Feature/DateFormattingServiceTest.php
 ```
 
-The academic-report test suite covers authentication, archived-student authorization, valid and invalid filters, audit metadata, empty exports, records beyond browser pagination, and XLSX formula-injection protection.
+These tests cover authentication, archived-student authorization, valid and invalid filters, audit metadata, empty exports, records beyond browser pagination, XLSX formula-injection protection, configured institution branding, localized academic and filter dates, timezone-aware generation timestamps, and PDF/XLSX presentation. PDF presentation tests inspect rendered Blade content passed to DomPDF; XLSX tests inspect generated workbook cells.
 
 **Memory note for local testing:** PDF/XLSX exports can require more memory than the default PHP CLI limit. In the November 29, 2026 local verification, `php -d memory_limit=512M artisan test` encountered a 128 MB child-process memory limit while generating an XLSX report. Invoking Pest directly worked:
 
@@ -1177,11 +1190,7 @@ git switch -c feature/your-feature-name
 
 ## Project Roadmap
 
-Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, and Examination Timetable and Scheduling Integration are implemented features. The REST API foundation is implemented and undergoing final documentation review on `feature/rest-api-foundation-authentication` (Issue #55); changes are not considered merged into `main` until the pull request passes CI and is merged. See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
-
-### Advanced Features
-
-- Expanded report branding and date-format integration.
+Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, Examination Timetable and Scheduling Integration, and the REST API foundation are implemented features. The REST API foundation was merged through PR #56 (Issue #55). See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
 
 ### Further Quality Improvements
 
@@ -1297,7 +1306,7 @@ student-management-system/
 
 ## Project Status
 
-**Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation (implemented on the current feature branch; ready for pull request and CI verification), student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
+**Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation, student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
 
 Academic years and terms can be created and updated by active administrators and viewed by active staff. Calendar date validation prevents overlapping years and terms, and the calendar integrates with Application Settings without replacing existing numeric year identifiers. Calendar writes and audit events use shared database transactions. The academic-class/calendar integration offers registered-year selection for new and changed class-year assignments while retaining unchanged historical values and showing registered calendar details on class profiles. See [Academic Calendar Documentation](docs/academic-calendar.md).
 
@@ -1311,7 +1320,7 @@ The timetable module provides term-specific weekly lesson schedules for classes 
 
 The dashboard displays summary cards, enrollment and attendance status totals, upcoming examinations, and recent student, enrollment, and attendance records. Archived student and teacher counts are visible to administrators only.
 
-Academic reports include student enrollment, attendance, and examination history, as well as filtered attendance and examination summaries. Each report category supports PDF and Excel (XLSX) downloads. Attendance and examination exports support class, subject, and date filtering with readable labels and complete matching datasets. Administrators can view and export archived students' historical academic reports, while staff users are restricted to active student reports. Exports include authorization checks, audit events, and spreadsheet formula-injection protection.
+Academic reports include student enrollment, attendance, and examination history, as well as filtered attendance and examination summaries. Each report category supports PDF and Excel (XLSX) downloads. Attendance and examination exports support class, subject, and date filtering with readable labels and complete matching datasets. PDF/XLSX exports use the configured institution name and optional contact details, selected calendar-date format, and timezone-aware report generation timestamps. These display preferences do not alter validated query filters or stored records. Administrators can view and export archived students' historical academic reports, while staff users are restricted to active student reports. Exports include authorization checks, audit events, and spreadsheet formula-injection protection.
 
 Attendance sessions and examinations are linked to teaching assignments, while individual attendance records and examination results are linked to student enrollments. Promotions complete an original enrollment and create a separate Active destination enrollment, without moving historical attendance or examination results. The promotion history table connects source and destination enrollments and records the progression type, date, administrator, and related audit event. Historical academic records are protected through database relationships and deletion restrictions.
 
@@ -1323,13 +1332,13 @@ The in-app notification system informs other active users about student registra
 
 Advanced search and filtering, dashboard analytics, and the enhanced Notification Center improve access to academic information and system activity. Notification filters, pagination, read actions, and accessible status indicators support day-to-day use.
 
-The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation, a configured academic year is preselected in new class forms only when registered, and notification timestamps use the selected display preferences.
+The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation and academic report exports, a configured academic year is preselected in new class forms only when registered, and notification and report timestamps use the selected display preferences.
 
 The REST API offers read-only, paginated academic directories and token-management endpoints under /api/v1. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the read token ability, and existing resource policies. API Resources expose only approved fields. All 63 REST API tests passed as part of the complete application regression suite, which successfully executed 866 tests and 3,069 assertions on November 29, 2026.
 
-Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the pre-API full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. Documentation review, a single feature commit, pull request, CI verification, and merge remain separate steps for **Issue #55**.
+Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, report-branding and date-format integration, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the pre-API full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. REST API Issue #55 was merged through PR #56; the report-branding and date-format integration is still undergoing feature-branch verification.
 
-**Current REST API feature branch:** `feature/rest-api-foundation-authentication` (GitHub Issue #55; implementation and full regression testing completed, pull request, CI verification, and merge remaining).
+**Current report presentation feature branch:** `feature/report-branding-date-format-integration` (implementation and targeted testing completed; full regression verification, final commit, pull request, CI, and merge remain pending).
 
 ---
 
