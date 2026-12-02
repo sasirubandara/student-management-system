@@ -1,0 +1,258 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\AttendanceSession;
+use App\Models\Examination;
+use App\Models\ReportExportRequest;
+use App\Models\Student;
+use App\Services\AuditLogger;
+use App\Services\Reports\ReportExportFileGenerator;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class GenerateReportExport implements ShouldQueue
+{
+    use Queueable;
+
+    public int $tries = 1;
+
+    public int $timeout = 60;
+
+    public bool $failOnTimeout = true;
+
+    public readonly string $processingToken;
+
+    public function __construct(
+        public readonly int $exportRequestId
+    ) {
+        $this->processingToken = (string) Str::uuid();
+
+        $this->onQueue('report-exports');
+    }
+
+    public function handle(ReportExportFileGenerator $generator): void
+    {
+        $claimed = ReportExportRequest::query()
+            ->whereKey($this->exportRequestId)
+            ->where('status', ReportExportRequest::STATUS_PENDING)
+            ->update([
+                'status' => ReportExportRequest::STATUS_PROCESSING,
+                'processing_token' => $this->processingToken,
+                'started_at' => now(),
+                'failure_message' => null,
+            ]);
+
+        if ($claimed !== 1) {
+            return;
+        }
+
+        $export = ReportExportRequest::findOrFail(
+            $this->exportRequestId
+        );
+
+        $requester = $export->requestedBy;
+
+        if ($requester === null || ! $requester->isActive()) {
+            throw new RuntimeException(
+                'The export requester is unavailable or inactive.'
+            );
+        }
+
+        $gate = Gate::forUser($requester);
+
+        switch ($export->report_type) {
+            case ReportExportRequest::REPORT_STUDENT:
+                $studentId = $export->filters['student_id'] ?? null;
+
+                if (! is_int($studentId)) {
+                    throw new RuntimeException(
+                        'The student export request is invalid.'
+                    );
+                }
+
+                $student = Student::withTrashed()
+                    ->findOrFail($studentId);
+
+                if ($student->trashed()) {
+                    $gate->authorize('viewArchived', Student::class);
+                } else {
+                    $gate->authorize('view', $student);
+                }
+
+                break;
+
+            case ReportExportRequest::REPORT_ATTENDANCE:
+                $gate->authorize(
+                    'viewAny',
+                    AttendanceSession::class
+                );
+
+                break;
+
+            case ReportExportRequest::REPORT_EXAMINATION:
+                $gate->authorize(
+                    'viewAny',
+                    Examination::class
+                );
+
+                break;
+
+            default:
+                throw new RuntimeException(
+                    'Unsupported report type.'
+                );
+        }
+
+        if (! in_array($export->format, [
+            ReportExportRequest::FORMAT_PDF,
+            ReportExportRequest::FORMAT_XLSX,
+        ], true)) {
+            throw new RuntimeException(
+                'Unsupported report format.'
+            );
+        }
+
+        $content = $generator->generate($export);
+
+        $path = 'report-exports/'
+            .$export->uuid
+            .'/'
+            .$this->processingToken
+            .'/report.'
+            .$export->format;
+
+        $disk = Storage::disk('local');
+
+        $stillOwned = ReportExportRequest::query()
+            ->whereKey($this->exportRequestId)
+            ->where(
+                'status',
+                ReportExportRequest::STATUS_PROCESSING
+            )
+            ->where('processing_token', $this->processingToken)
+            ->exists();
+
+        if (! $stillOwned) {
+            return;
+        }
+
+        try {
+            if (! $disk->put($path, $content)) {
+                throw new RuntimeException(
+                    'The generated report could not be stored.'
+                );
+            }
+
+            // The completion status and audit entry must succeed together.
+            DB::transaction(function () use (
+                $export,
+                $requester,
+                $path
+            ): void {
+                $updated = ReportExportRequest::query()
+                    ->whereKey($export->id)
+                    ->where(
+                        'status',
+                        ReportExportRequest::STATUS_PROCESSING
+                    )
+                    ->where('processing_token', $this->processingToken)
+                    ->update([
+                        'status' => ReportExportRequest::STATUS_COMPLETED,
+                        'storage_disk' => 'local',
+                        'storage_path' => $path,
+                        'completed_at' => now(),
+                        'expires_at' => now()->addDay(),
+                        'failure_message' => null,
+                    ]);
+
+                if ($updated !== 1) {
+                    throw new RuntimeException(
+                        'The export request could not be completed.'
+                    );
+                }
+
+                app(AuditLogger::class)->record(
+                    event: 'reports.export.generated',
+                    auditable: $export,
+                    properties: [
+                        'report_type' => $export->report_type,
+                        'format' => $export->format,
+                    ],
+                    actor: $requester
+                );
+            });
+        } catch (Throwable $exception) {
+            try {
+                $disk->delete($path);
+            } catch (Throwable $cleanupException) {
+                // Keep the original failure available to the queue worker.
+                // A later cleanup pass must remove any remaining private file.
+                Log::warning(
+                    'Report export cleanup failed after generation error.',
+                    [
+                        'report_export_request_id' => $export->id,
+                        'exception_type' => $cleanupException::class,
+                    ]
+                );
+            }
+
+            throw $exception;
+        }
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        $export = ReportExportRequest::find($this->exportRequestId);
+
+        if ($export === null) {
+            return;
+        }
+
+        // Never modify an already-completed or expired export.
+        if ($export->status !== ReportExportRequest::STATUS_PROCESSING) {
+            return;
+        }
+
+        $updated = ReportExportRequest::query()
+            ->whereKey($export->id)
+            ->where('status', ReportExportRequest::STATUS_PROCESSING)
+            ->where('processing_token', $this->processingToken)
+            ->update([
+                'status' => ReportExportRequest::STATUS_FAILED,
+                'failure_message' => 'Report generation failed.',
+                'storage_disk' => null,
+                'storage_path' => null,
+                'completed_at' => null,
+                'expires_at' => null,
+            ]);
+
+        if ($updated !== 1) {
+            return;
+        }
+
+        // Derive the file path from trusted identifiers rather than $export->storage_path.
+        $path = 'report-exports/'
+            .$export->uuid
+            .'/'
+            .$this->processingToken
+            .'/report.'
+            .$export->format;
+
+        try {
+            Storage::disk('local')->delete($path);
+        } catch (Throwable $cleanupException) {
+            Log::warning('Failed to clean up a report export file.', [
+                'report_export_request_id' => $export->id,
+                'exception_type' => $cleanupException::class,
+            ]);
+        }
+    }
+}

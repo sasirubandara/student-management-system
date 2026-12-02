@@ -16,6 +16,7 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReportExportController;
+use App\Http\Controllers\ReportExportRequestController;
 use App\Http\Controllers\StudentAttendanceController;
 use App\Http\Controllers\StudentController;
 use App\Http\Controllers\StudentCsvController;
@@ -73,6 +74,27 @@ Route::middleware(['auth', 'active', 'auth.session'])->group(function () {
     // Reports
     Route::get('/reports', [ReportController::class, 'index'])
         ->name('reports.index');
+
+    Route::post(
+        '/reports/exports',
+        [ReportExportRequestController::class, 'store']
+    )
+        ->middleware('throttle:10,1')
+        ->name('reports.exports.store');
+
+    Route::get(
+        '/reports/exports/{exportUuid}',
+        [ReportExportRequestController::class, 'show']
+    )
+        ->middleware('throttle:60,1')
+        ->name('reports.exports.show');
+
+    Route::get(
+        '/reports/exports/{exportUuid}/download',
+        [ReportExportRequestController::class, 'download']
+    )
+        ->middleware('throttle:10,1')
+        ->name('reports.exports.download');
 
     Route::get('/reports/attendance', [ReportController::class, 'attendance'])
         ->name('reports.attendance');

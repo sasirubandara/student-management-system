@@ -10,4 +10,4 @@ pest()
     ->beforeEach(function (): void {
         $this->actingAs(User::factory()->create());
     })
-    ->in('Feature');
+    ->in('Feature', 'Benchmarks');

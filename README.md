@@ -4,7 +4,7 @@
 
 A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, examination timetable and scheduling integration, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, a versioned read-only REST API with Laravel Sanctum token authentication, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
 
-This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows.
+This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows. The current feature branch adds a secure asynchronous academic PDF/XLSX export backend; the user-facing Export Center remains planned separately.
 
 ## Features
 
@@ -425,6 +425,23 @@ Calendar dates (including enrollment, attendance, examinations, and displayed fi
 
 Presentation preferences do not modify academic records, authorization rules, report selections, or export audit behavior. Untrusted spreadsheet text remains bound as strings.
 
+### Asynchronous Academic Report Export Backend (Issue #59)
+
+In addition to the existing direct PDF/XLSX downloads, the application includes an **asynchronous export backend** for student, attendance, and examination reports. All six report/format combinations are supported. It is intended for authenticated requests that can be processed by a dedicated queue worker rather than keeping an HTTP response open during document generation.
+
+- Create export requests after validation of report type, format, selected student, filters, and current authorization. Requests are dispatched after the database transaction commits.
+- Track `pending`, `processing`, `completed`, `failed`, and `expired` states in the `report_export_requests` table. Its migration must run before using asynchronous routes or maintenance commands.
+- Recheck active-account status and relevant academic permissions inside the worker. Archived student reports remain administrator-only.
+- Store completed files in private storage; status and download endpoints enforce ownership and report authorization. Generated files expire after one day.
+- Use atomic job claiming, per-attempt processing tokens, conditional completion, and per-attempt file paths to guard against duplicate and outdated workers. Generation audit logging participates in the completion transaction.
+- Provide dry-run-by-default maintenance commands for stale/expired exports and pending-request redispatch. File cleanup can require subsequent passes after worker failure.
+- Select the asynchronous PDF renderer with `REPORT_EXPORT_PDF_RENDERER=dompdf` (default) or `chrome`. Chromium requires a compatible browser executable; all three real academic report PDFs were visually inspected with Chromium on Windows, including Sinhala and Tamil text in the student report.
+- Retain the existing synchronous browser download routes; the **user-facing background Export Center is not part of this feature** and is planned in [Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
+
+The backend is not automatically processed merely because the application is running: a dedicated `report-exports` worker and the appropriate database migrations are required in deployment. Linux worker timeout behavior, real production workload limits, and Chromium browser-process resource usage remain deployment-specific validation requirements.
+
+For architecture, worker and maintenance setup, limitations, and benchmark methodology, see [Academic Report Export Performance and Reliability](docs/report-export-performance.md).
+
 ### Dashboard and Statistics
 
 - Provide a central dashboard for administrators and staff after authentication.
@@ -734,7 +751,7 @@ Administrators can:
 
 | Technology | Purpose |
 |---|---|
-| PHP 8.4 or later | Backend programming language |
+| PHP 8.4.1 or later | Backend programming language |
 | Laravel 13 | Backend web framework |
 | Laravel Sanctum 4 | API personal access token authentication |
 | MySQL / SQLite | Relational databases |
@@ -745,7 +762,8 @@ Administrators can:
 | JavaScript | Frontend programming |
 | Vite 8 | Frontend asset bundling |
 | Pest 5 | Automated testing |
-| DomPDF (`barryvdh/laravel-dompdf`) | Generate PDF academic reports |
+| DomPDF (`barryvdh/laravel-dompdf`) | Generate synchronous PDF reports and provide the default asynchronous renderer |
+| Spatie Laravel PDF / Chrome PHP | Optional Chromium-based PDF generation for asynchronous academic exports |
 | Laravel Excel / PhpSpreadsheet | Generate XLSX academic reports and preserve untrusted values as text |
 | Git | Version control |
 | GitHub | Source code hosting and collaboration |
@@ -755,7 +773,7 @@ Administrators can:
 
 Before installing the application, ensure that the following tools are available:
 
-- PHP 8.4 or later
+- PHP 8.4.1 or later
 - Composer 2
 - Node.js 24
 - npm
@@ -891,11 +909,13 @@ The initial settings record uses the default institution name, current calendar 
 
 The project uses Pest for automated unit and feature testing.
 
-Run the complete test suite:
+Run the complete test suite with the locally verified memory allowance:
 
 ```bash
-php artisan test
+php -d memory_limit=512M vendor/bin/pest
 ```
+
+The normal `php artisan test` command is also available; on this Windows development setup, its child process previously used the 128 MB PHP default and exhausted memory during an XLSX test. The 512 MB setting applies to the test runner and is **not** a measured production memory requirement.
 
 Run a specific test file:
 
@@ -909,7 +929,7 @@ Run the REST API authentication and academic directory tests:
 php artisan test tests/Feature/Api/V1
 ```
 
-These tests cover token issuance and revocation, account eligibility, token abilities, API-only authentication, response-field restrictions, validated filtering and pagination, and rejection of unsupported academic write requests. The completed REST API feature includes 63 automated tests, covering the additional account-role eligibility checks. The full application regression suite passed 866 tests (3,069 assertions) on November 29, 2026.
+These tests cover token issuance and revocation, account eligibility, token abilities, API-only authentication, response-field restrictions, validated filtering and pagination, and rejection of unsupported academic write requests. The completed REST API feature includes 63 automated tests, covering the additional account-role eligibility checks. The historical post-API regression suite passed 866 tests (3,069 assertions) on November 29, 2026.
 
 Run the student enrollment feature tests:
 
@@ -1043,7 +1063,7 @@ These tests cover authentication, archived-student authorization, valid and inva
 php -d memory_limit=512M vendor/bin/pest
 ```
 
-On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. Check CI after pushing the branch.
+On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. On December 2, 2026, the complete local Pest suite passed **967 tests (3,518 assertions)** in 69.57 seconds with `php -d memory_limit=512M vendor/bin/pest`; GitHub CI remains to be verified after pushing the branch.
 
 Run the application settings and localization tests:
 
@@ -1116,6 +1136,14 @@ php artisan view:cache
 php artisan view:clear
 ```
 
+### Asynchronous report export regression tests
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/GenerateReportExportJobTest.php tests/Feature/ReportExportWorkflowTest.php tests/Feature/ReportExportRequestHttpTest.php tests/Feature/ReportExportDownloadTest.php tests/Feature/ReportExportPdfParityTest.php
+```
+
+The benchmark harness is under `tests/Benchmarks/ReportExportBaselineTest.php`. Benchmarks must be interpreted using their actual dataset sizes, timings, output sizes, and memory measurements; synthetic results and Chromium browser-process memory should not be presented as production guarantees. See [report export performance documentation](docs/report-export-performance.md).
+
 ## Frontend Development
 
 Start the Vite development server:
@@ -1154,9 +1182,9 @@ The workflow:
 
 6. Installs npm dependencies.
 
-7. Runs the Pest test suite.
+7. Builds frontend assets using Vite.
 
-8. Builds frontend assets using Vite.
+8. Runs Pest with an explicit 512 MB PHP memory limit (`php -d memory_limit=512M vendor/bin/pest`).
 
 The workflow uses SQLite for automated testing and does not require access to the local development database.
 
@@ -1194,7 +1222,8 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 
 ### Further Quality Improvements
 
-- Performance testing and memory optimization for large PDF/XLSX exports.
+- Complete real-world deployment benchmarking, including Linux queue-worker limits and Chromium process-level memory, after the asynchronous export backend from Issue #59 is merged.
+- Build the asynchronous academic report Export Center and progress tracking UI ([Issue #60](https://github.com/sasirubandara/student-management-system/issues/60)).
 - Additional automated test coverage, including repeatable cross-process MySQL timetable and examination concurrency tests, rescheduling races, and lock-ordering scenarios.
 - Make timetable test factories generate matching academic-term and class-year relationships by default.
 - Application security improvements.
@@ -1208,7 +1237,9 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 student-management-system/
 ├── app/
 │   ├── Console/
+│   ├── Contracts/
 │   ├── Exports/
+│   ├── Jobs/
 │   ├── Http/
 │   │   ├── Controllers/
 │   │   ├── Middleware/
@@ -1249,6 +1280,7 @@ student-management-system/
 │           └── documents/
 ├── docs/
 │   ├── academic-calendar.md
+│   ├── report-export-performance.md
 │   └── rest-api.md
 ├── routes/
 ├── storage/
@@ -1256,6 +1288,7 @@ student-management-system/
 │       └── private/
 │           └── student-documents/
 ├── tests/
+│   ├── Benchmarks/
 │   ├── Feature/
 │   └── Unit/
 ├── .github/
@@ -1298,6 +1331,8 @@ student-management-system/
 - Use transactions and consistent student-row locking for supported Active enrollment and promotion writes; note that an additional database-level constraint would be needed to enforce one Active enrollment independently of all application writers.
 - Validate class, subject, and date filters for academic report downloads.
 - Apply active-account and student archive authorization checks to PDF and XLSX exports.
+- Recheck export permissions before asynchronous generation and download; restrict private files to authorized requesters.
+- Use attempt-scoped paths and conditional state transitions to protect asynchronous export state against stale workers.
 - Keep academic report exports non-public and avoid caching student PDF responses.
 - Record successful export metadata without copying private academic record contents into the audit log.
 - Treat user-controlled spreadsheet values as text to prevent formula injection.
@@ -1334,11 +1369,13 @@ Advanced search and filtering, dashboard analytics, and the enhanced Notificatio
 
 The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation and academic report exports, a configured academic year is preselected in new class forms only when registered, and notification and report timestamps use the selected display preferences.
 
-The REST API offers read-only, paginated academic directories and token-management endpoints under /api/v1. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the read token ability, and existing resource policies. API Resources expose only approved fields. All 63 REST API tests passed as part of the complete application regression suite, which successfully executed 866 tests and 3,069 assertions on November 29, 2026.
+The REST API offers read-only, paginated academic directories and token-management endpoints under `/api/v1`. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the `read` token ability, and existing resource policies. API Resources expose only approved fields. The earlier REST API regression run completed 866 tests and 3,069 assertions on November 29, 2026.
 
-Automated testing and GitHub Actions support the development workflow. The test suite includes settings initialization, authorization, validation, caching, audit rollback, middleware configuration, localization, report-branding and date-format integration, academic-report export security and completeness, student-promotion rules, examination scheduling and relationship integrity, historical-record preservation, and integration regression coverage. On **November 29, 2026**, the pre-API full local SQLite run passed **803 tests (2,889 assertions)** using `php -d memory_limit=512M vendor/bin/pest`. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. Targeted MySQL 8.0.36 tests passed 34 tests (101 assertions), with a separate legacy update test also passing (1 test, 5 assertions). Independent PHP-worker experiments on an isolated MySQL/InnoDB database rejected conflicting same-class examination creation, same-teacher creation across different classes, and creation competing with rescheduling. Earlier local tests had also exercised promotions and lesson timetable concurrency. These are local, selected results rather than comprehensive concurrency certification. REST API Issue #55 was merged through PR #56; the report-branding and date-format integration is still undergoing feature-branch verification.
+The new asynchronous report export backend supports request creation, queued PDF/XLSX generation, processing-state tracking, authorization-controlled private download, recovery commands, and configurable DomPDF/Chromium PDF rendering. It is in feature-branch verification for [Issue #59](https://github.com/sasirubandara/student-management-system/issues/59), not yet merged into `main`. The existing synchronous report interface remains in place. The separate user-facing Export Center is tracked by Issue #60.
 
-**Current report presentation feature branch:** `feature/report-branding-date-format-integration` (implementation and targeted testing completed; full regression verification, final commit, pull request, CI, and merge remain pending).
+Automated testing and GitHub Actions support the development workflow. On **December 2, 2026**, the complete local Pest suite passed **967 tests (3,518 assertions)** using `php -d memory_limit=512M vendor/bin/pest` on PHP 8.5.12. Laravel Pint passed (290 files), Composer validation and security audit passed, and the production Vite build succeeded. This is a local verification result, not confirmation of GitHub Actions or Linux production worker operation. The export migration was successfully previewed but remains unapplied on the developer's MySQL database. Previous local MySQL/InnoDB concurrency probes on timetables, examinations, and promotions were targeted checks rather than exhaustive concurrency certification.
+
+**Current feature branch:** `feature/report-export-performance-optimization` — Issue #59, awaiting final documentation review, commit, pull request, CI, and merge.
 
 ---
 
