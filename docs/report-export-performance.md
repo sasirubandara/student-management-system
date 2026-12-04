@@ -175,15 +175,15 @@ The timeout scenario previously required an external watchdog to complete worker
 
 The script `tests/Integration/measure-report-export-worker.sh` records execution time and sampled process memory during a synthetic attendance PDF export.
 
-Measured results for the reviewed GitHub Actions run:
+The following measurements were captured on December 4, 2026, during the successful Ubuntu 24.04 GitHub Actions integration run [#47326920297](https://github.com/sasirubandara/student-management-system/actions/runs/47326920297). The workload was a synthetic attendance PDF export rendered using Chromium.
 
 | Metric | Observed value |
 | --- | --- |
-| Elapsed worker execution | Insert CI result in milliseconds |
-| Peak sampled PHP RSS | Insert CI result in KiB |
-| Peak sampled Chromium RSS sum | Insert CI result in KiB |
-| Chromium process observations | Insert CI result |
-| Worker exit code | Insert CI result |
+| Elapsed worker execution | 6,788 ms |
+| Peak sampled PHP RSS | 93,240 KiB |
+| Peak sampled Chromium RSS sum | 1,642,424 KiB |
+| Chromium process observations | 339 |
+| Worker exit code | 0 |
 
 The PHP and Chromium values are process-level RSS observations, not exact unique physical-memory consumption. Chromium may create multiple child processes, and summing their RSS can double-count shared pages. Periodic sampling can also miss short-lived memory peaks.
 
