@@ -22,8 +22,23 @@ class ReportExportAccess
             ->where('requested_by', $user->id)
             ->firstOrFail();
 
-        // Middleware also enforces account activity.
+        $this->authorizeExport($user, $export);
+
+        return $export;
+    }
+
+    public function authorizeExport(
+        User $user,
+        ReportExportRequest $export
+    ): void {
         abort_unless($user->isActive(), 403);
+
+        // The authorization method must also be safe when called
+        // with a model obtained outside findAuthorized().
+        abort_unless(
+            $export->requested_by === $user->id,
+            404
+        );
 
         $gate = Gate::forUser($user);
 
@@ -39,7 +54,10 @@ class ReportExportAccess
                     ->findOrFail($studentId);
 
                 if ($student->trashed()) {
-                    $gate->authorize('viewArchived', Student::class);
+                    $gate->authorize(
+                        'viewArchived',
+                        Student::class
+                    );
                 } else {
                     $gate->authorize('view', $student);
                 }
@@ -65,7 +83,5 @@ class ReportExportAccess
             default:
                 throw new NotFoundHttpException;
         }
-
-        return $export;
     }
 }

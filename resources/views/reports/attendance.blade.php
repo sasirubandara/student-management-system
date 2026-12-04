@@ -57,6 +57,61 @@
                     Download Excel
                 </a>
 
+                <form
+                    action="{{ route('reports.exports.store') }}"
+                    method="POST"
+                >
+                    @csrf
+
+                    <input type="hidden" name="report_type" value="attendance">
+                    <input type="hidden" name="format" value="pdf">
+
+                    @foreach (['academic_class_id', 'subject_id', 'start_date', 'end_date'] as $key)
+                        @if (isset($filters[$key]) && $filters[$key] !== '')
+                            <input
+                                type="hidden"
+                                name="filters[{{ $key }}]"
+                                value="{{ $filters[$key] }}"
+                            >
+                        @endif
+                    @endforeach
+
+                    <button type="submit" class="students-page__button">
+                        Generate PDF in Background
+                    </button>
+                </form>
+
+                <form
+                    action="{{ route('reports.exports.store') }}"
+                    method="POST"
+                >
+                    @csrf
+
+                    <input type="hidden" name="report_type" value="attendance">
+                    <input type="hidden" name="format" value="xlsx">
+
+                    @foreach (['academic_class_id', 'subject_id', 'start_date', 'end_date'] as $key)
+                        @if (isset($filters[$key]) && $filters[$key] !== '')
+                            <input
+                                type="hidden"
+                                name="filters[{{ $key }}]"
+                                value="{{ $filters[$key] }}"
+                            >
+                        @endif
+                    @endforeach
+
+                    <button type="submit" class="students-page__button">
+                        Generate Excel in Background
+                    </button>
+                </form>
+
+                <a
+                    href="{{ route('reports.exports.index') }}"
+                    class="report-back-link"
+                >
+                    View Export Center
+                </a>
+
             </div>
         </header>
 
