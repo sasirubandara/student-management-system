@@ -812,7 +812,7 @@ function verifyInterruptedRedelivery(string $root): void
 
     integrationAssert(
         is_file($fixturePath),
-        'Interrupted export fixture is missing.'
+        'Interruption fixture is missing.'
     );
 
     $fixture = json_decode(
@@ -1023,6 +1023,168 @@ function verifyTimeoutExport(string $root): void
     echo "PASS: Laravel timeout failed the job securely.\n";
 }
 
+function seedChromeExport(string $root): void
+{
+    integrationAssert(
+        config('report-exports.pdf_renderer') === 'chrome',
+        'Chromium renderer must be selected.'
+    );
+
+    $fixturePath = $root.'/chrome-export-fixture.json';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Chromium fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Queue must be empty before Chromium testing.'
+    );
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PENDING,
+    ]);
+
+    $failedBefore = DB::table('failed_jobs')->count();
+
+    GenerateReportExport::dispatch($export->id);
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 1,
+        'Expected one Chromium export job.'
+    );
+
+    integrationAssert(
+        $export->fresh()->status
+            === ReportExportRequest::STATUS_PENDING,
+        'Chromium export must remain pending before processing.'
+    );
+
+    integrationAssert(
+        file_put_contents(
+            $fixturePath,
+            json_encode([
+                'uuid' => $export->uuid,
+                'failed_before' => $failedBefore,
+            ], JSON_THROW_ON_ERROR),
+            LOCK_EX
+        ) !== false,
+        'Could not save Chromium fixture.'
+    );
+
+    echo "PASS: Chromium export queued.\n";
+}
+
+function verifyChromeExport(string $root): void
+{
+    integrationAssert(
+        config('report-exports.pdf_renderer') === 'chrome',
+        'Chromium renderer must remain selected.'
+    );
+
+    $fixturePath = $root.'/chrome-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Chromium fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_COMPLETED,
+        'Chromium export did not complete.'
+    );
+
+    integrationAssert(
+        is_string($export->processing_token)
+            && $export->processing_token !== '',
+        'Chromium export has no processing token.'
+    );
+
+    $path = 'report-exports/'
+        .$export->uuid
+        .'/'
+        .$export->processing_token
+        .'/report.pdf';
+
+    integrationAssert(
+        $export->storage_disk === 'local'
+            && $export->storage_path === $path,
+        'Chromium export has unexpected storage metadata.'
+    );
+
+    $disk = Storage::disk('local');
+
+    integrationAssert(
+        $disk->exists($path),
+        'Chromium-generated PDF is missing.'
+    );
+
+    $content = $disk->get($path);
+
+    integrationAssert(
+        is_string($content)
+            && str_starts_with($content, '%PDF-')
+            && str_contains($content, '%%EOF')
+            && strlen($content) > 1000,
+        'Chromium did not produce a recognizable PDF.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('public')->exists($path),
+        'Chromium PDF must not be publicly stored.'
+    );
+
+    integrationAssert(
+        $export->completed_at !== null
+            && $export->expires_at !== null,
+        'Chromium completion timestamps are missing.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Chromium job remains queued.'
+    );
+
+    integrationAssert(
+        DB::table('failed_jobs')->count()
+            === $fixture['failed_before'],
+        'Chromium export produced an unexpected failed job.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 1,
+        'Expected exactly one Chromium export audit.'
+    );
+
+    echo "PASS: Chromium generated and stored a private PDF.\n";
+}
+
 try {
     $root = integrationRoot();
 
@@ -1047,6 +1209,9 @@ try {
         'seed-timeout' => seedTimeoutExport($root),
         'verify-timeout' => verifyTimeoutExport($root),
 
+        'seed-chrome' => seedChromeExport($root),
+        'verify-chrome' => verifyChromeExport($root),
+
         default => throw new InvalidArgumentException(
             'Usage: php report-export-worker.php '
             .'[seed|verify|seed-revoked|verify-revoked|'
@@ -1054,7 +1219,8 @@ try {
             .'seed-interrupted|verify-interrupted|'
             .'age-interrupted|verify-interrupted-recovery|'
             .'expire-interrupted-reservation|verify-interrupted-redelivery|'
-            .'seed-timeout|verify-timeout]'
+            .'seed-timeout|verify-timeout|'
+            .'seed-chrome|verify-chrome]'
         ),
     };
 } catch (Throwable $exception) {

@@ -3,7 +3,7 @@ name: Report Export Linux Integration
 on:
   pull_request:
     branches:
-- main
+      - main
 
   workflow_dispatch:
 
@@ -27,10 +27,10 @@ jobs:
       APP_DEBUG: 'false'
 
     steps:
-- name: Check out repository
+      - name: Check out repository
         uses: actions/checkout@v7
 
-- name: Set up PHP
+      - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -38,7 +38,7 @@ jobs:
           coverage: none
           tools: composer:v2
 
-- name: Verify Linux worker prerequisites
+      - name: Verify Linux worker prerequisites
         shell: bash
         run: |
           set -euo pipefail
@@ -47,10 +47,10 @@ jobs:
           php -m | grep -i '^pcntl$'
           php -m | grep -i '^pdo_sqlite$'
 
-- name: Install Composer dependencies
+      - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
-- name: Prepare application key
+      - name: Prepare application key
         shell: bash
         run: |
           set -euo pipefail
@@ -58,7 +58,7 @@ jobs:
           cp .env.example .env
           php artisan key:generate --no-interaction
 
-- name: Validate integration scripts
+      - name: Validate integration scripts
         shell: bash
         run: |
           set -euo pipefail
@@ -66,21 +66,21 @@ jobs:
           bash -n tests/Integration/setup-report-export-worker.sh
           php -l tests/Integration/report-export-worker.php
 
-- name: Prepare isolated integration database
+      - name: Prepare isolated integration database
         shell: bash
         run: |
           set -euo pipefail
 
           bash tests/Integration/setup-report-export-worker.sh
 
-- name: Seed a real queued export
+      - name: Seed a real queued export
         shell: bash
         run: |
           set -euo pipefail
 
           php tests/Integration/report-export-worker.php seed
 
-- name: Execute dedicated Laravel queue worker
+      - name: Execute dedicated Laravel queue worker
         shell: bash
         run: |
           set -euo pipefail
@@ -94,21 +94,21 @@ jobs:
               --sleep=1 \
               --no-interaction
 
-- name: Verify completed export
+      - name: Verify completed export
         shell: bash
         run: |
           set -euo pipefail
 
           php tests/Integration/report-export-worker.php verify
 
-- name: Seed export with revoked requester
+      - name: Seed export with revoked requester
         shell: bash
         run: |
           set -euo pipefail
 
           php tests/Integration/report-export-worker.php seed-revoked
 
-- name: Execute worker for revoked export
+      - name: Execute worker for revoked export
         shell: bash
         run: |
           set -euo pipefail
@@ -122,20 +122,20 @@ jobs:
               --sleep=1 \
               --no-interaction
 
-- name: Verify safe failure
+      - name: Verify safe failure
         shell: bash
         run: |
           set -euo pipefail
 
           php tests/Integration/report-export-worker.php verify-revoked
 
-- name: Prepare stale export recovery scenario
+      - name: Prepare stale export recovery scenario
         shell: bash
         run: |
           set -euo pipefail
           php tests/Integration/report-export-worker.php seed-stale
 
-- name: Verify cleanup dry-run behavior
+      - name: Verify cleanup dry-run behavior
         shell: bash
         run: |
           set -euo pipefail
@@ -145,14 +145,14 @@ jobs:
           php tests/Integration/report-export-worker.php \
             verify-stale-dry-run
 
-- name: Recover stale export
+      - name: Recover stale export
         shell: bash
         run: |
           set -euo pipefail
 
           php artisan reports:cleanup-exports --execute
 
-- name: Verify recovered export and private-file cleanup
+      - name: Verify recovered export and private-file cleanup
         shell: bash
         run: |
           set -euo pipefail
@@ -160,7 +160,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             verify-stale-recovery
 
-- name: Seed actual worker interruption scenario
+      - name: Seed actual worker interruption scenario
         shell: bash
         run: |
           set -euo pipefail
@@ -168,7 +168,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             seed-interrupted
 
-- name: Interrupt a running dedicated test worker
+      - name: Interrupt a running dedicated test worker
         shell: bash
         run: |
           set -euo pipefail
@@ -234,7 +234,7 @@ jobs:
 
           echo "PASS: Dedicated test worker was interrupted."
 
-- name: Verify state immediately after interruption
+      - name: Verify state immediately after interruption
         shell: bash
         run: |
           set -euo pipefail
@@ -242,7 +242,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             verify-interrupted
 
-- name: Make interrupted export eligible for recovery
+      - name: Make interrupted export eligible for recovery
         shell: bash
         run: |
           set -euo pipefail
@@ -250,14 +250,14 @@ jobs:
           php tests/Integration/report-export-worker.php \
             age-interrupted
 
-- name: Recover interrupted export
+      - name: Recover interrupted export
         shell: bash
         run: |
           set -euo pipefail
 
           php artisan reports:cleanup-exports --execute
 
-- name: Verify interrupted worker recovery
+      - name: Verify interrupted worker recovery
         shell: bash
         run: |
           set -euo pipefail
@@ -265,7 +265,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             verify-interrupted-recovery
 
-- name: Make interrupted queue reservation eligible
+      - name: Make interrupted queue reservation eligible
         shell: bash
         run: |
           set -euo pipefail
@@ -273,7 +273,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             expire-interrupted-reservation
 
-- name: Process expired reserved queue job
+      - name: Process expired reserved queue job
         shell: bash
         run: |
           set -euo pipefail
@@ -302,7 +302,7 @@ jobs:
 
           echo "Worker exit status: ${worker_exit}"
 
-- name: Verify recovered export remains unavailable
+      - name: Verify recovered export remains unavailable
         shell: bash
         run: |
           set -euo pipefail
@@ -310,7 +310,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             verify-interrupted-redelivery
 
-- name: Seed native Laravel timeout scenario
+      - name: Seed native Laravel timeout scenario
         shell: bash
         run: |
           set -euo pipefail
@@ -318,7 +318,7 @@ jobs:
           php tests/Integration/report-export-worker.php \
             seed-timeout
 
-- name: Verify native Laravel job timeout enforcement
+      - name: Verify native Laravel job timeout enforcement
         shell: bash
         run: |
           set -euo pipefail
@@ -351,10 +351,71 @@ jobs:
           echo "PASS: Laravel timeout terminated the worker."
           echo "Worker exit status: ${worker_exit}"
 
-- name: Verify timed-out export state
+      - name: Verify timed-out export state
         shell: bash
         run: |
           set -euo pipefail
 
           php tests/Integration/report-export-worker.php \
             verify-timeout
+
+      - name: Detect Chrome or Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          browser="$(
+            command -v google-chrome ||
+            command -v google-chrome-stable ||
+            command -v chromium ||
+            command -v chromium-browser ||
+            true
+          )"
+
+          if [[ -z "$browser" || ! -x "$browser" ]]; then
+            echo "Chrome or Chromium executable not found."
+            exit 1
+          fi
+
+          echo "Browser executable: ${browser}"
+
+          "$browser" --version
+
+          echo "LARAVEL_PDF_CHROME_BINARY=${browser}" >> "$GITHUB_ENV"
+          echo "LARAVEL_PDF_CHROME_NO_SANDBOX=true" >> "$GITHUB_ENV"
+
+      - name: Seed Chromium PDF export
+        shell: bash
+        env:
+          REPORT_EXPORT_PDF_RENDERER: chrome
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php \
+            seed-chrome
+
+      - name: Generate PDF using Chromium worker
+        shell: bash
+        env:
+          REPORT_EXPORT_PDF_RENDERER: chrome
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=10s 90s \
+            php -d memory_limit=512M artisan queue:work database \
+              --queue=report-exports \
+              --max-jobs=1 \
+              --tries=1 \
+              --timeout=60 \
+              --sleep=1 \
+              --no-interaction
+
+      - name: Verify Chromium PDF output
+        shell: bash
+        env:
+          REPORT_EXPORT_PDF_RENDERER: chrome
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php \
+            verify-chrome
