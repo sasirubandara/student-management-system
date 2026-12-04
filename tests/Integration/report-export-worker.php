@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Integration\Fixtures\BlockingReportExportJob;
+use Tests\Integration\Fixtures\TimeoutReportExportJob;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
@@ -872,6 +873,156 @@ function verifyInterruptedRedelivery(string $root): void
     echo "PASS: Expired reservation cannot regenerate recovered export.\n";
 }
 
+function seedTimeoutExport(string $root): void
+{
+    $fixturePath = $root.'/timeout-export-fixture.json';
+    $marker = $root.'/worker-started.marker';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Timeout fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Queue must be empty before timeout testing.'
+    );
+
+    // A previous interruption test used the same marker.
+    if (is_file($marker)) {
+        integrationAssert(
+            unlink($marker),
+            'Could not clear the previous worker marker.'
+        );
+    }
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PENDING,
+    ]);
+
+    $token = (string) Str::uuid();
+
+    $path = 'report-exports/'
+        .$export->uuid
+        .'/'
+        .$token
+        .'/report.pdf';
+
+    $failedBefore = DB::table('failed_jobs')->count();
+
+    TimeoutReportExportJob::dispatch(
+        $export->id,
+        $token
+    );
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 1,
+        'Expected one queued timeout job.'
+    );
+
+    integrationAssert(
+        file_put_contents(
+            $fixturePath,
+            json_encode([
+                'uuid' => $export->uuid,
+                'path' => $path,
+                'failed_before' => $failedBefore,
+            ], JSON_THROW_ON_ERROR),
+            LOCK_EX
+        ) !== false,
+        'Could not write timeout fixture.'
+    );
+
+    echo "PASS: Timeout test job queued.\n";
+}
+
+function verifyTimeoutExport(string $root): void
+{
+    $fixturePath = $root.'/timeout-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Timeout fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        is_file($root.'/worker-started.marker'),
+        'Timeout worker never reached its blocking checkpoint.'
+    );
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Timed-out export was not marked failed.'
+    );
+
+    integrationAssert(
+        $export->failure_message === 'Report generation failed.',
+        'Timed-out export has an unsafe failure message.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null
+            && $export->completed_at === null
+            && $export->expires_at === null,
+        'Timed-out export retained completion metadata.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('local')->exists($fixture['path']),
+        'Timeout failed to remove incomplete output.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')
+            ->allFiles('report-exports/'.$export->uuid) === [],
+        'Timed-out export still has private files.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Timed-out job remains in the active queue.'
+    );
+
+    integrationAssert(
+        DB::table('failed_jobs')->count()
+            === $fixture['failed_before'] + 1,
+        'Expected exactly one new failed queue job.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Timed-out export must not have a generation audit.'
+    );
+
+    echo "PASS: Laravel timeout failed the job securely.\n";
+}
+
 try {
     $root = integrationRoot();
 
@@ -893,13 +1044,17 @@ try {
         'expire-interrupted-reservation' => expireInterruptedReservation($root),
         'verify-interrupted-redelivery' => verifyInterruptedRedelivery($root),
 
+        'seed-timeout' => seedTimeoutExport($root),
+        'verify-timeout' => verifyTimeoutExport($root),
+
         default => throw new InvalidArgumentException(
             'Usage: php report-export-worker.php '
             .'[seed|verify|seed-revoked|verify-revoked|'
             .'seed-stale|verify-stale-dry-run|verify-stale-recovery|'
             .'seed-interrupted|verify-interrupted|'
             .'age-interrupted|verify-interrupted-recovery|'
-            .'expire-interrupted-reservation|verify-interrupted-redelivery]'
+            .'expire-interrupted-reservation|verify-interrupted-redelivery|'
+            .'seed-timeout|verify-timeout]'
         ),
     };
 } catch (Throwable $exception) {

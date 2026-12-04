@@ -309,3 +309,51 @@ jobs:
 
           php tests/Integration/report-export-worker.php \
             verify-interrupted-redelivery
+
+      - name: Seed native Laravel timeout scenario
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php \
+            seed-timeout
+
+      - name: Verify native Laravel job timeout enforcement
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          set +e
+
+          timeout --signal=TERM --kill-after=5s 20s \
+            php -d memory_limit=512M artisan queue:work database \
+              --queue=report-exports \
+              --once \
+              --tries=1 \
+              --timeout=10 \
+              --sleep=1 \
+              --no-interaction
+
+          worker_exit=$?
+
+          set -e
+
+          if [[ "$worker_exit" -eq 124 || "$worker_exit" -eq 137 ]]; then
+            echo "External watchdog terminated the worker."
+            exit 1
+          fi
+
+          if [[ "$worker_exit" -eq 0 ]]; then
+            echo "Worker unexpectedly exited successfully."
+            exit 1
+          fi
+
+          echo "PASS: Laravel worker terminated with status ${worker_exit}."
+
+      - name: Verify timed-out export state
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php \
+            verify-timeout
