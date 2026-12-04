@@ -105,9 +105,9 @@ while kill -0 "$worker_pid" 2>/dev/null; do
     read -r php_rss chrome_rss chrome_count \
         < <(sample_tree "$worker_pid")
 
-    (( peak_php = php_rss > peak_php ? php_rss : peak_php ))
-    (( peak_chrome = chrome_rss > peak_chrome ? chrome_rss : peak_chrome ))
-    (( observed_chrome += chrome_count ))
+    peak_php=$(( php_rss > peak_php ? php_rss : peak_php ))
+    peak_chrome=$(( chrome_rss > peak_chrome ? chrome_rss : peak_chrome ))
+    observed_chrome=$(( observed_chrome + chrome_count ))
 
     sleep 0.1
 done
