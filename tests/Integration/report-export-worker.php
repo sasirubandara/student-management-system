@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
@@ -355,6 +356,155 @@ function verifyRevokedExport(string $root): void
     echo "PASS: Revoked export failed safely.\n";
 }
 
+function seedStaleExport(string $root): void
+{
+    $fixturePath = $root.'/stale-export-fixture.json';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Stale fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Queue must be empty before stale recovery.'
+    );
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $token = (string) Str::uuid();
+
+    // Simulate the persisted state after a worker disappears.
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PROCESSING,
+        'processing_token' => $token,
+        'started_at' => now()->subMinutes(31),
+        'storage_disk' => null,
+        'storage_path' => null,
+    ]);
+
+    $path = 'report-exports/'
+        .$export->uuid
+        .'/'
+        .$token
+        .'/report.pdf';
+
+    integrationAssert(
+        Storage::disk('local')->put(
+            $path,
+            '%PDF-1.4 synthetic incomplete file'
+        ),
+        'Could not create the synthetic orphaned file.'
+    );
+
+    integrationAssert(
+        file_put_contents(
+            $fixturePath,
+            json_encode([
+                'uuid' => $export->uuid,
+                'path' => $path,
+            ], JSON_THROW_ON_ERROR),
+            LOCK_EX
+        ) !== false,
+        'Could not save stale fixture.'
+    );
+
+    echo "PASS: Stale processing state prepared.\n";
+}
+
+function readStaleFixture(string $root): array
+{
+    $path = $root.'/stale-export-fixture.json';
+
+    integrationAssert(
+        is_file($path),
+        'Stale fixture is missing.'
+    );
+
+    return json_decode(
+        file_get_contents($path),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+}
+
+function verifyStaleDryRun(string $root): void
+{
+    $fixture = readStaleFixture($root);
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_PROCESSING,
+        'Dry-run unexpectedly changed export status.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')->exists($fixture['path']),
+        'Dry-run unexpectedly deleted the file.'
+    );
+
+    echo "PASS: Dry-run preserved state and file.\n";
+}
+
+function verifyStaleRecovery(string $root): void
+{
+    $fixture = readStaleFixture($root);
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Stale export was not marked failed.'
+    );
+
+    integrationAssert(
+        $export->failure_message === 'Report generation failed.',
+        'Stale export has an unexpected failure message.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null
+            && $export->completed_at === null
+            && $export->expires_at === null,
+        'Stale export retained completion or storage metadata.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('local')->exists($fixture['path']),
+        'Orphaned private file was not removed.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')
+            ->allFiles('report-exports/'.$export->uuid) === [],
+        'Other private files remain for this export.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Stale export must not have a generation audit.'
+    );
+
+    echo "PASS: Stale export recovered securely.\n";
+}
+
 try {
     $root = integrationRoot();
 
@@ -365,9 +515,14 @@ try {
         'seed-revoked' => seedRevokedExport($root),
         'verify-revoked' => verifyRevokedExport($root),
 
+        'seed-stale' => seedStaleExport($root),
+        'verify-stale-dry-run' => verifyStaleDryRun($root),
+        'verify-stale-recovery' => verifyStaleRecovery($root),
+
         default => throw new InvalidArgumentException(
             'Usage: php report-export-worker.php '
-            .'[seed|verify|seed-revoked|verify-revoked]'
+            .'[seed|verify|seed-revoked|verify-revoked|'
+            .'seed-stale|verify-stale-dry-run|verify-stale-recovery]'
         ),
     };
 } catch (Throwable $exception) {
