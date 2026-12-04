@@ -1,0 +1,240 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Jobs\GenerateReportExport;
+use App\Models\ReportExportRequest;
+use App\Models\User;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+
+$app = require dirname(__DIR__, 2).'/bootstrap/app.php';
+
+$app->make(Kernel::class)->bootstrap();
+
+function integrationAssert(
+    bool $condition,
+    string $message
+): void {
+    if (! $condition) {
+        throw new RuntimeException($message);
+    }
+}
+
+function integrationRoot(): string
+{
+    integrationAssert(
+        getenv('CI') === 'true'
+            && getenv('RUN_REPORT_EXPORT_INTEGRATION') === '1',
+        'Linux CI integration mode is required.'
+    );
+
+    $root = realpath(
+        getenv('REPORT_EXPORT_INTEGRATION_ROOT') ?: ''
+    );
+
+    $runnerTemp = realpath(getenv('RUNNER_TEMP') ?: '');
+
+    integrationAssert(
+        $root !== false
+            && $runnerTemp !== false
+            && str_starts_with(
+                $root,
+                $runnerTemp.DIRECTORY_SEPARATOR
+            ),
+        'Integration root must be inside RUNNER_TEMP.'
+    );
+
+    $database = realpath(
+        config('database.connections.sqlite.database')
+    );
+
+    $storage = realpath(
+        config('filesystems.disks.local.root')
+    );
+
+    integrationAssert(
+        config('app.env') === 'testing'
+            && config('database.default') === 'sqlite'
+            && $database === realpath($root.'/database.sqlite')
+            && $storage === realpath($root.'/storage/app/private')
+            && config('queue.default') === 'database'
+            && config('queue.connections.database.table') === 'jobs'
+            && (int) config('queue.connections.database.retry_after') === 90,
+        'Integration environment is not isolated.'
+    );
+
+    return $root;
+}
+
+function seedExport(string $root): void
+{
+    $fixturePath = $root.'/export-fixture.json';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Integration fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'The integration queue must start empty.'
+    );
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PENDING,
+    ]);
+
+    GenerateReportExport::dispatch($export->id);
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 1,
+        'Expected one real database-queued export job.'
+    );
+
+    integrationAssert(
+        $export->fresh()->status
+            === ReportExportRequest::STATUS_PENDING,
+        'Export should remain pending before the worker runs.'
+    );
+
+    $written = file_put_contents(
+        $fixturePath,
+        json_encode(
+            ['uuid' => $export->uuid],
+            JSON_THROW_ON_ERROR
+        ),
+        LOCK_EX
+    );
+
+    integrationAssert(
+        $written !== false,
+        'Could not save integration fixture reference.'
+    );
+
+    echo "PASS: Synthetic export created and queued.\n";
+}
+
+function verifyExport(string $root): void
+{
+    $fixturePath = $root.'/export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Integration fixture reference is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_COMPLETED,
+        'Export did not reach completed status.'
+    );
+
+    integrationAssert(
+        is_string($export->processing_token)
+            && $export->processing_token !== '',
+        'The completed export has no processing token.'
+    );
+
+    $expectedPath = 'report-exports/'
+        .$export->uuid
+        .'/'
+        .$export->processing_token
+        .'/report.pdf';
+
+    integrationAssert(
+        $export->storage_disk === 'local'
+            && $export->storage_path === $expectedPath,
+        'Unexpected private export metadata.'
+    );
+
+    $disk = Storage::disk('local');
+
+    integrationAssert(
+        $disk->exists($expectedPath),
+        'Generated PDF is missing from private storage.'
+    );
+
+    $content = $disk->get($expectedPath);
+
+    integrationAssert(
+        is_string($content)
+            && str_starts_with($content, '%PDF-')
+            && str_contains($content, '%%EOF'),
+        'Generated report is not a recognizable PDF.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('public')->exists($expectedPath),
+        'Generated PDF must not exist on the public disk.'
+    );
+
+    integrationAssert(
+        $export->completed_at !== null
+            && $export->expires_at !== null,
+        'Completion timestamps are missing.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'The completed job remains in the queue.'
+    );
+
+    integrationAssert(
+        DB::table('failed_jobs')->count() === 0,
+        'Unexpected failed queue jobs.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 1,
+        'Expected exactly one export-generation audit event.'
+    );
+
+    echo "PASS: Worker completed export securely.\n";
+}
+
+try {
+    $root = integrationRoot();
+
+    match ($argv[1] ?? null) {
+        'seed' => seedExport($root),
+        'verify' => verifyExport($root),
+        default => throw new InvalidArgumentException(
+            'Usage: php report-export-worker.php [seed|verify]'
+        ),
+    };
+} catch (Throwable $exception) {
+    fwrite(
+        STDERR,
+        'FAIL: '.$exception->getMessage().PHP_EOL
+    );
+
+    exit(1);
+}

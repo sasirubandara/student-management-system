@@ -1,0 +1,102 @@
+name: Report Export Linux Integration
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: report-export-linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report-export-worker:
+    name: Verify real report export worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      CI: 'true'
+      RUN_REPORT_EXPORT_INTEGRATION: '1'
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, sqlite3, pdo_sqlite, zip, pcntl
+          coverage: none
+          tools: composer:v2
+
+      - name: Verify Linux worker prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -v
+          php -m | grep -i '^pcntl$'
+          php -m | grep -i '^pdo_sqlite$'
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare application key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      - name: Validate integration scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash -n tests/Integration/setup-report-export-worker.sh
+          php -l tests/Integration/report-export-worker.php
+
+      - name: Prepare isolated integration database
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash tests/Integration/setup-report-export-worker.sh
+
+      - name: Seed a real queued export
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php seed
+
+      - name: Execute dedicated Laravel queue worker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=10s 90s \
+            php -d memory_limit=512M artisan queue:work database \
+              --queue=report-exports \
+              --once \
+              --tries=1 \
+              --timeout=60 \
+              --sleep=1 \
+              --no-interaction
+
+      - name: Verify completed export
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php tests/Integration/report-export-worker.php verify
