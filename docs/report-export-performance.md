@@ -133,19 +133,86 @@ On **December 2, 2026**, the complete Pest suite passed **967 tests and 3,518 as
 php -d memory_limit=512M vendor/bin/pest
 ```
 
-On that Windows/PHP 8.5.12 environment, Laravel Pint passed across 290 files, Composer validation and security audit passed, the frontend production Vite build passed, and `git diff --check` reported no whitespace errors. The migration was previewed against MySQL but not applied to the developer's current database at the time of review. The GitHub Actions Ubuntu/PHP 8.4 workflow and a real Linux queue-worker run remain pending verification.
+On that Windows/PHP 8.5.12 environment, Laravel Pint passed across 290 files, Composer validation and security audit passed, the frontend production Vite build passed, and `git diff --check` reported no whitespace errors. The migration was previewed against MySQL but not applied to the developer's current database at the time of review. Subsequent verification under Issue #62 added a dedicated Ubuntu 24.04/PHP 8.4 integration workflow. Real Linux queue processing, authorization failure, stale-request recovery, forced interruption, timeout-state verification, and Chromium PDF generation have been exercised through GitHub Actions. The limitations and measurement methodology are documented in the Linux integration section above.
 
 The 512 MB PHP setting was needed for the local test runner and does not establish a production memory requirement. Regular synchronous exports and academic features were covered by the full regression suite. The optional Chromium visual checks were separately performed on Windows.
 
+## Linux queue-worker integration verification (Issue #62)
+
+### Test environment
+
+A dedicated GitHub Actions workflow at `.github/workflows/report-export-linux-integration.yml` executes on Ubuntu 24.04 with PHP 8.4.
+
+The integration harness uses:
+
+- A temporary file-backed SQLite database.
+- A real Laravel database queue named `report-exports`.
+- Temporary private storage outside the repository's normal storage directory.
+- Synthetic users and report requests.
+- Separate PHP queue-worker processes.
+- A 60-second production export-job timeout and 90-second queue `retry_after`.
+- An optional Chromium renderer selected explicitly for the browser test.
+
+The setup script rejects execution outside its designated Linux CI environment and validates the database, queue, and storage configuration before migrations.
+
+### Verified integration scenarios
+
+| Scenario | Verification |
+| --- | --- |
+| Normal PDF export | Separate worker completes the request and writes a valid private PDF |
+| Authorization revocation | Inactive requester receives safe failure handling without a completed file |
+| Stale processing cleanup | Dry-run preserves state; execution recovers the request and removes incomplete files |
+| Worker interruption | A dedicated test worker is forcibly terminated after claiming a synthetic request |
+| Reserved-job redelivery | Expired reservation cannot regenerate an already failed export |
+| Native job timeout | Laravel reports a timeout and the test verifies the resulting failure state |
+| Chromium PDF | Real Ubuntu worker generates and privately stores a recognizable PDF through the Chrome renderer |
+
+The forced-interruption and short-timeout scenarios use dedicated synthetic jobs. They verify important queue and recovery mechanisms but do not reproduce every possible production export failure.
+
+The timeout scenario previously required an external watchdog to complete worker shutdown after Laravel reported the timeout. The test therefore distinguishes timeout detection and persisted failure state from graceful worker-process termination.
+
+### Chromium resource measurements
+
+The script `tests/Integration/measure-report-export-worker.sh` records execution time and sampled process memory during a synthetic attendance PDF export.
+
+The following measurements were captured on December 4, 2026, during the successful Ubuntu 24.04 GitHub Actions integration run [#47326920297](https://github.com/sasirubandara/student-management-system/actions/runs/47326920297). The workload was a synthetic attendance PDF export rendered using Chromium.
+
+| Metric | Observed value |
+| --- | --- |
+| Elapsed worker execution | 6,788 ms |
+| Peak sampled PHP RSS | 93,240 KiB |
+| Peak sampled Chromium RSS sum | 1,642,424 KiB |
+| Chromium process observations | 339 |
+| Worker exit code | 0 |
+
+The PHP and Chromium values are process-level RSS observations, not exact unique physical-memory consumption. Chromium may create multiple child processes, and summing their RSS can double-count shared pages. Periodic sampling can also miss short-lived memory peaks.
+
+These figures represent a synthetic CI workload, not production capacity limits. Browser versions, installed fonts, dataset size, available memory, and concurrent worker counts may change results.
+
+### Reproduction
+
+Run the dedicated workflow through a pull request targeting `main` or the supported manual GitHub Actions trigger.
+
+The CI workflow prepares its own isolated database and storage, validates the integration scripts, then runs the export, failure, recovery, timeout, and Chromium scenarios.
+
+Do not run the integration harness against a development or production database. The setup script is intentionally restricted to the GitHub Actions Linux environment.
+
+### Remaining deployment limitations
+
+- Production-sized reports have not been benchmarked on the intended deployment host.
+- Chromium child-process cleanup following every possible worker termination is not exhaustively verified.
+- Graceful worker shutdown after a native timeout requires further investigation.
+- Unicode font coverage and PDF visual layout require validation with the actual Linux deployment fonts and representative multilingual reports.
+- Production process supervision, scheduled cleanup, monitoring, and worker concurrency remain deployment responsibilities.
+
+The Linux integration results supplement, rather than replace, application tests and staging validation.
+
 ## Known limitations and follow-up
 
-- Actual background operation requires worker configuration, database
-  migration, and platform validation. Linux worker and Chromium
-  integration verification are tracked under
-  [Issue #62](https://github.com/sasirubandara/student-management-system/issues/62).
-- DomPDF remains the asynchronous PDF default; Unicode-rich reports may require Chromium in the deployment environment.
-- Production-sized data may exceed the current timeout or available CPU/memory. Benchmark-based capacity planning is still required.
-- Linux timeout enforcement, browser cleanup under forced termination, and all interleavings of concurrency are not established by Windows/SQLite tests.
-- Temporary/private files can remain after abrupt termination until cleanup runs again.
+- Actual production operation still requires configuring a persistent queue worker under a process supervisor, applying database migrations, and validating behavior on the target Linux deployment host.
+- DomPDF remains the asynchronous PDF default; Unicode-rich reports may require Chromium and validated multilingual fonts in the deployment environment.
+- Production-sized workloads may exceed the current timeout or available CPU/memory. Benchmark-based capacity planning on the deployment host is still required.
+- While Linux CI integration under [Issue #62](https://github.com/sasirubandara/student-management-system/issues/62) verified baseline timeout states and worker recovery, graceful worker termination after a native timeout, Chromium subprocess cleanup across all forced-termination paths, and every concurrency interleaving require further host-level validation.
+- Incomplete temporary/private files can remain after abrupt worker termination until scheduled cleanup runs again.
 
 This implementation is a backend reliability foundation, not a claim that all real-world export volumes have been optimized or that it is production-certified without deployment testing.
