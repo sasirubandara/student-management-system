@@ -9,6 +9,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Integration\Fixtures\BlockingReportExportJob;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
@@ -505,6 +506,232 @@ function verifyStaleRecovery(string $root): void
     echo "PASS: Stale export recovered securely.\n";
 }
 
+function seedInterruptedExport(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Interrupted fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Queue must be empty before interruption testing.'
+    );
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PENDING,
+    ]);
+
+    $token = (string) Str::uuid();
+
+    $path = 'report-exports/'
+        .$export->uuid
+        .'/'
+        .$token
+        .'/report.pdf';
+
+    BlockingReportExportJob::dispatch(
+        $export->id,
+        $token
+    );
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 1,
+        'Expected one queued blocking test job.'
+    );
+
+    integrationAssert(
+        file_put_contents(
+            $fixturePath,
+            json_encode([
+                'uuid' => $export->uuid,
+                'path' => $path,
+            ], JSON_THROW_ON_ERROR),
+            LOCK_EX
+        ) !== false,
+        'Could not write interruption fixture.'
+    );
+
+    echo "PASS: Blocking job queued.\n";
+}
+
+function verifyInterruptedExport(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Interruption fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        is_file($root.'/worker-started.marker'),
+        'Worker did not reach its processing checkpoint.'
+    );
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_PROCESSING,
+        'Interrupted export should remain processing.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')->exists($fixture['path']),
+        'Expected an incomplete private test file.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null
+            && $export->completed_at === null
+            && $export->expires_at === null,
+        'Interrupted export incorrectly exposes completed output.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Interrupted export must not have a generation audit.'
+    );
+
+    echo "PASS: Interrupted worker left no completed export.\n";
+}
+
+function ageInterruptedExport(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Interruption fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_PROCESSING,
+        'Only an interrupted processing export can be aged.'
+    );
+
+    integrationAssert(
+        is_file($root.'/worker-started.marker'),
+        'The worker never reached its processing checkpoint.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')->exists($fixture['path']),
+        'Expected incomplete output is missing.'
+    );
+
+    integrationAssert(
+        $export->storage_path === null
+            && $export->completed_at === null,
+        'Interrupted export unexpectedly completed.'
+    );
+
+    // Simulate the passage of the recovery threshold
+    // after the worker has actually been terminated.
+    $export->update([
+        'started_at' => now()->subMinutes(31),
+    ]);
+
+    echo "PASS: Interrupted export is eligible for cleanup.\n";
+}
+
+function verifyInterruptedRecovery(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Interruption fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Interrupted export was not recovered.'
+    );
+
+    integrationAssert(
+        $export->failure_message === 'Report generation failed.',
+        'Recovery must store a safe failure message.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null
+            && $export->completed_at === null
+            && $export->expires_at === null,
+        'Recovered export retained completion metadata.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('local')->exists($fixture['path']),
+        'Incomplete private file was not removed.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')
+            ->allFiles('report-exports/'.$export->uuid) === [],
+        'Recovered export still has private files.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Interrupted export must not have a generation audit.'
+    );
+
+    echo "PASS: Interrupted worker state recovered securely.\n";
+}
+
 try {
     $root = integrationRoot();
 
@@ -519,10 +746,17 @@ try {
         'verify-stale-dry-run' => verifyStaleDryRun($root),
         'verify-stale-recovery' => verifyStaleRecovery($root),
 
+        'seed-interrupted' => seedInterruptedExport($root),
+        'verify-interrupted' => verifyInterruptedExport($root),
+        'age-interrupted' => ageInterruptedExport($root),
+        'verify-interrupted-recovery' => verifyInterruptedRecovery($root),
+
         default => throw new InvalidArgumentException(
             'Usage: php report-export-worker.php '
             .'[seed|verify|seed-revoked|verify-revoked|'
-            .'seed-stale|verify-stale-dry-run|verify-stale-recovery]'
+            .'seed-stale|verify-stale-dry-run|verify-stale-recovery|'
+            .'seed-interrupted|verify-interrupted|'
+            .'age-interrupted|verify-interrupted-recovery]'
         ),
     };
 } catch (Throwable $exception) {
