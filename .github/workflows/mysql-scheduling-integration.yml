@@ -110,3 +110,20 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 45s \
             bash tests/Integration/MySQL/run-lock-contention.sh
+
+      - name: Validate timetable concurrency scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/timetable-concurrency.php
+
+          bash -n tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Verify concurrent timetable creation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-timetable-concurrency.sh
