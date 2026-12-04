@@ -3,7 +3,7 @@ name: MySQL Scheduling Integration
 on:
   pull_request:
     branches:
-- main
+      - main
 
   workflow_dispatch:
 
@@ -25,7 +25,7 @@ jobs:
           MYSQL_USER: scheduling_ci
           MYSQL_PASSWORD: integration_test_password
         ports:
-- 3306:3306
+          - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pintegration_root_password"
           --health-interval=10s
