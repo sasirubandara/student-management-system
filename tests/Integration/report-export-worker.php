@@ -220,14 +220,154 @@ function verifyExport(string $root): void
     echo "PASS: Worker completed export securely.\n";
 }
 
+function seedRevokedExport(string $root): void
+{
+    $fixturePath = $root.'/revoked-export-fixture.json';
+
+    integrationAssert(
+        ! file_exists($fixturePath),
+        'Revoked export fixture already exists.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Queue must be empty before the revoked-access test.'
+    );
+
+    integrationAssert(
+        DB::table('failed_jobs')->count() === 0,
+        'Failed-job table must initially be empty.'
+    );
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = ReportExportRequest::create([
+        'requested_by' => $staff->id,
+        'report_type' => ReportExportRequest::REPORT_ATTENDANCE,
+        'format' => ReportExportRequest::FORMAT_PDF,
+        'filters' => [],
+        'status' => ReportExportRequest::STATUS_PENDING,
+    ]);
+
+    GenerateReportExport::dispatch($export->id);
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 1,
+        'Expected exactly one queued export.'
+    );
+
+    // Revoke eligibility before the separate worker executes.
+    $staff->update(['is_active' => false]);
+
+    integrationAssert(
+        $export->fresh()->status
+            === ReportExportRequest::STATUS_PENDING,
+        'Export must remain pending until claimed.'
+    );
+
+    integrationAssert(
+        file_put_contents(
+            $fixturePath,
+            json_encode(
+                ['uuid' => $export->uuid],
+                JSON_THROW_ON_ERROR
+            ),
+            LOCK_EX
+        ) !== false,
+        'Could not save the revoked-access fixture.'
+    );
+
+    echo "PASS: Export queued and requester deactivated.\n";
+}
+
+function verifyRevokedExport(string $root): void
+{
+    $fixturePath = $root.'/revoked-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Revoked-access fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Revoked export must reach failed status.'
+    );
+
+    integrationAssert(
+        $export->failure_message === 'Report generation failed.',
+        'Failure message must remain safe.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null,
+        'Failed export must not expose storage metadata.'
+    );
+
+    integrationAssert(
+        $export->completed_at === null
+            && $export->expires_at === null,
+        'Failed export must not have completion metadata.'
+    );
+
+    $exportDirectory = 'report-exports/'.$export->uuid;
+
+    integrationAssert(
+        count(Storage::disk('local')->allFiles($exportDirectory)) === 0,
+        'Failed export must not leave a generated file.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')->count() === 0,
+        'Failed export must no longer be queued.'
+    );
+
+    integrationAssert(
+        DB::table('failed_jobs')->count() === 1,
+        'Expected one failed queue job.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Failed export must not have a generation audit.'
+    );
+
+    echo "PASS: Revoked export failed safely.\n";
+}
+
 try {
     $root = integrationRoot();
 
     match ($argv[1] ?? null) {
         'seed' => seedExport($root),
         'verify' => verifyExport($root),
+
+        'seed-revoked' => seedRevokedExport($root),
+        'verify-revoked' => verifyRevokedExport($root),
+
         default => throw new InvalidArgumentException(
-            'Usage: php report-export-worker.php [seed|verify]'
+            'Usage: php report-export-worker.php '
+            .'[seed|verify|seed-revoked|verify-revoked]'
         ),
     };
 } catch (Throwable $exception) {
