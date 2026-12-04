@@ -50,10 +50,10 @@ jobs:
       MAIL_MAILER: array
 
     steps:
-- name: Check out repository
+      - name: Check out repository
         uses: actions/checkout@v7
 
-- name: Set up PHP
+      - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -61,34 +61,34 @@ jobs:
           coverage: none
           tools: composer:v2
 
-- name: Install Composer dependencies
+      - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
-- name: Prepare Laravel application key
+      - name: Prepare Laravel application key
         shell: bash
         run: |
           set -euo pipefail
           cp .env.example .env
           php artisan key:generate --no-interaction
 
-- name: Validate MySQL integration script
+      - name: Validate MySQL integration script
         shell: bash
         run: |
           set -euo pipefail
           php -l tests/Integration/MySQL/verify-environment.php
 
-- name: Verify isolated MySQL connection
+      - name: Verify isolated MySQL connection
         shell: bash
         run: |
           set -euo pipefail
           php tests/Integration/MySQL/verify-environment.php preflight
 
-- name: Migrate isolated MySQL database
+      - name: Migrate isolated MySQL database
         run: |
           set -euo pipefail
           php artisan migrate --force --no-interaction
 
-- name: Verify InnoDB scheduling prerequisites
+      - name: Verify InnoDB scheduling prerequisites
         shell: bash
         run: |
           set -euo pipefail
