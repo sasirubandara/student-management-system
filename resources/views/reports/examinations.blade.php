@@ -25,6 +25,10 @@
                     All Reports
                 </a>
 
+                <a href="{{ route('reports.exports.index') }}" class="report-back-link">
+                    View Export Center
+                </a>
+
                 <a
                     href="{{ route('reports.examinations.export.pdf', request()->only([
                         'academic_class_id',
@@ -48,6 +52,32 @@
                 >
                     Download Excel
                 </a>
+
+                <form action="{{ route('reports.exports.store') }}" method="POST" class="inline">
+                    @csrf
+                    <input type="hidden" name="report_type" value="examination">
+                    <input type="hidden" name="format" value="pdf">
+                    <input type="hidden" name="filters[academic_class_id]" value="{{ $filters['academic_class_id'] ?? '' }}">
+                    <input type="hidden" name="filters[subject_id]" value="{{ $filters['subject_id'] ?? '' }}">
+                    <input type="hidden" name="filters[start_date]" value="{{ $filters['start_date'] ?? '' }}">
+                    <input type="hidden" name="filters[end_date]" value="{{ $filters['end_date'] ?? '' }}">
+                    <button type="submit" class="students-page__button">
+                        Queue PDF Export
+                    </button>
+                </form>
+
+                <form action="{{ route('reports.exports.store') }}" method="POST" class="inline">
+                    @csrf
+                    <input type="hidden" name="report_type" value="examination">
+                    <input type="hidden" name="format" value="xlsx">
+                    <input type="hidden" name="filters[academic_class_id]" value="{{ $filters['academic_class_id'] ?? '' }}">
+                    <input type="hidden" name="filters[subject_id]" value="{{ $filters['subject_id'] ?? '' }}">
+                    <input type="hidden" name="filters[start_date]" value="{{ $filters['start_date'] ?? '' }}">
+                    <input type="hidden" name="filters[end_date]" value="{{ $filters['end_date'] ?? '' }}">
+                    <button type="submit" class="students-page__button">
+                        Queue Excel Export
+                    </button>
+                </form>
 
                 <button
                     type="button"

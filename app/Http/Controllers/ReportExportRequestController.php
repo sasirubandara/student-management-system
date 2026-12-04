@@ -8,6 +8,7 @@ use App\Services\AuditLogger;
 use App\Services\Reports\ReportExportAccess;
 use App\Services\Reports\ReportExportRequestCreator;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -16,13 +17,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ReportExportRequestController extends Controller
 {
     /**
-     * Create, audit, and queue an authorized report export.
+- Create, audit, and queue an authorized report export.
      */
     public function store(
         Request $request,
         ReportExportRequestCreator $creator,
         AuditLogger $auditLogger
-    ): JsonResponse {
+    ): JsonResponse|RedirectResponse {
         $export = DB::transaction(function () use (
             $request,
             $creator,
@@ -49,6 +50,15 @@ class ReportExportRequestController extends Controller
             return $export;
         });
 
+        if (! $request->expectsJson()) {
+            return redirect()
+                ->route('reports.exports.index')
+                ->with(
+                    'success',
+                    'Your report export has been queued successfully.'
+                );
+        }
+
         return response()->json([
             'message' => 'Report export queued successfully.',
             'data' => [
@@ -62,7 +72,7 @@ class ReportExportRequestController extends Controller
     }
 
     /**
-     * Display the status of an authorized export request.
+- Display the status of an authorized export request.
      */
     public function show(
         Request $request,
@@ -91,7 +101,7 @@ class ReportExportRequestController extends Controller
     }
 
     /**
-     * Download a completed export from private storage.
+- Download a completed export from private storage.
      */
     public function download(
         Request $request,

@@ -46,6 +46,51 @@
                     Download Excel
                 </a>
 
+                <form
+                    action="{{ route('reports.exports.store') }}"
+                    method="POST"
+                >
+                    @csrf
+
+                    <input type="hidden" name="report_type" value="student">
+                    <input type="hidden" name="format" value="pdf">
+                    <input
+                        type="hidden"
+                        name="student_id"
+                        value="{{ $student->id }}"
+                    >
+
+                    <button type="submit" class="students-page__button">
+                        Generate PDF in Background
+                    </button>
+                </form>
+
+                <form
+                    action="{{ route('reports.exports.store') }}"
+                    method="POST"
+                >
+                    @csrf
+
+                    <input type="hidden" name="report_type" value="student">
+                    <input type="hidden" name="format" value="xlsx">
+                    <input
+                        type="hidden"
+                        name="student_id"
+                        value="{{ $student->id }}"
+                    >
+
+                    <button type="submit" class="students-page__button">
+                        Generate Excel in Background
+                    </button>
+                </form>
+
+                <a
+                    href="{{ route('reports.exports.index') }}"
+                    class="report-back-link"
+                >
+                    View Export Center
+                </a>
+
                 <button
                     type="button"
                     class="students-page__button"

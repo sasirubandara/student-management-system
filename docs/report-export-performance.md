@@ -1,10 +1,18 @@
 # Academic Report Export Performance and Reliability
 
-**Status:** Feature-branch implementation and local testing completed for [Issue #59](https://github.com/sasirubandara/student-management-system/issues/59); pull request and GitHub CI verification pending.
+**Status:** Asynchronous export backend completed and merged under
+[Issue #59](https://github.com/sasirubandara/student-management-system/issues/59).
+The browser-based Export Center is implemented separately under
+[Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
+Linux worker and Chromium integration verification are tracked under
+[Issue #62](https://github.com/sasirubandara/student-management-system/issues/62).
 
 ## Overview
 
-The academic reporting module supports student, attendance, and examination reports in PDF and XLSX formats. The existing synchronous report downloads remain in place. This feature adds a separate asynchronous export backend for the same six combinations. It does **not** add a browser-based export history or progress page; that work belongs to [Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
+The academic reporting module supports student, attendance, and examination reports in PDF and XLSX formats. The existing synchronous report downloads remain in place. This feature adds a separate asynchronous export backend for the same six combinations. A separate Export Center UI provides background export submission,
+authorized request history, status updates, pagination, and secure
+download links. Its implementation and usage are documented in
+[Academic Report Export Center](report-export-center.md).
 
 The asynchronous backend accepts authenticated report export requests, records them in the database, and dispatches a queue job after the request transaction commits. The job retrieves report data through existing reporting and presentation services, generates the chosen file, and stores it privately. Authorized requesters can inspect request status and download completed, unexpired exports through authenticated endpoints.
 
@@ -34,7 +42,7 @@ Successful completion and its audit event are recorded in a database transaction
 - PDF/XLSX exports preserve existing report content, institution branding and date formatting, report filters, and XLSX formula-injection protections.
 - Audit metadata excludes generated file contents and private storage paths.
 
-Existing browser download routes are deliberately preserved. The current work does not add a new interactive Export Center.
+Existing browser download routes are deliberately preserved alongside the interactive Export Center UI documented in [Academic Report Export Center](report-export-center.md).
 
 ## PDF rendering
 
@@ -131,8 +139,10 @@ The 512 MB PHP setting was needed for the local test runner and does not establi
 
 ## Known limitations and follow-up
 
-- The Export Center UI, request-history listing, browser progress tracking, and user-friendly failure interactions are planned under Issue #60.
-- Actual background operation requires worker configuration, database migration, and platform validation.
+- Actual background operation requires worker configuration, database
+  migration, and platform validation. Linux worker and Chromium
+  integration verification are tracked under
+  [Issue #62](https://github.com/sasirubandara/student-management-system/issues/62).
 - DomPDF remains the asynchronous PDF default; Unicode-rich reports may require Chromium in the deployment environment.
 - Production-sized data may exceed the current timeout or available CPU/memory. Benchmark-based capacity planning is still required.
 - Linux timeout enforcement, browser cleanup under forced termination, and all interleavings of concurrency are not established by Windows/SQLite tests.

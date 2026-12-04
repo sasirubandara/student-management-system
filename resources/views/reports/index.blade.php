@@ -25,6 +25,21 @@
 
         <div class="report-options">
 
+            <a
+                href="{{ route('reports.exports.index') }}"
+                class="report-option"
+            >
+                <h2>Report Export Center</h2>
+
+                <p>
+                    View your background report requests,
+                    check processing status, and securely
+                    download completed files.
+                </p>
+
+                <span>View Export Center →</span>
+            </a>
+
             @can('viewAny', \App\Models\Student::class)
                 <a
                     href="{{ route('reports.students.index') }}"

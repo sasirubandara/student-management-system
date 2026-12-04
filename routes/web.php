@@ -15,6 +15,7 @@ use App\Http\Controllers\ExaminationTimetableController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReportExportCenterController;
 use App\Http\Controllers\ReportExportController;
 use App\Http\Controllers\ReportExportRequestController;
 use App\Http\Controllers\StudentAttendanceController;
@@ -74,6 +75,13 @@ Route::middleware(['auth', 'active', 'auth.session'])->group(function () {
     // Reports
     Route::get('/reports', [ReportController::class, 'index'])
         ->name('reports.index');
+
+    Route::get(
+        '/reports/exports',
+        [ReportExportCenterController::class, 'index']
+    )
+        ->middleware('throttle:30,1')
+        ->name('reports.exports.index');
 
     Route::post(
         '/reports/exports',

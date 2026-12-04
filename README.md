@@ -425,6 +425,20 @@ Calendar dates (including enrollment, attendance, examinations, and displayed fi
 
 Presentation preferences do not modify academic records, authorization rules, report selections, or export audit behavior. Untrusted spreadsheet text remains bound as strings.
 
+### Academic Report Export Center
+
+The system supports background PDF and XLSX exports for student,
+attendance, and examination reports.
+
+Authorized users can submit export requests, track their status,
+browse their export history, and securely download completed reports.
+
+Existing synchronous report downloads remain available.
+
+See the [Export Center guide](docs/report-export-center.md) and
+[Export Performance and Reliability](docs/report-export-performance.md)
+for usage, security, and operational requirements.
+
 ### Asynchronous Academic Report Export Backend (Issue #59)
 
 In addition to the existing direct PDF/XLSX downloads, the application includes an **asynchronous export backend** for student, attendance, and examination reports. All six report/format combinations are supported. It is intended for authenticated requests that can be processed by a dedicated queue worker rather than keeping an HTTP response open during document generation.
