@@ -732,6 +732,146 @@ function verifyInterruptedRecovery(string $root): void
     echo "PASS: Interrupted worker state recovered securely.\n";
 }
 
+function expireInterruptedReservation(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Interrupted export fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Export must be recovered before testing redelivery.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('local')->exists($fixture['path']),
+        'Recovered export still has an incomplete file.'
+    );
+
+    $jobs = DB::table('jobs')
+        ->where('queue', 'report-exports')
+        ->get();
+
+    integrationAssert(
+        $jobs->count() === 1,
+        'Expected exactly one reserved job after interruption.'
+    );
+
+    $job = $jobs->first();
+
+    integrationAssert(
+        $job->reserved_at !== null
+            && $job->attempts === 1,
+        'Expected a reserved job with one attempted delivery.'
+    );
+
+    $retryAfter = (int) config(
+        'queue.connections.database.retry_after'
+    );
+
+    integrationAssert(
+        $retryAfter === 90,
+        'Unexpected database queue retry interval.'
+    );
+
+    // Advance only this isolated queue record's reservation.
+    $updated = DB::table('jobs')
+        ->where('id', $job->id)
+        ->where('queue', 'report-exports')
+        ->whereNotNull('reserved_at')
+        ->update([
+            'reserved_at' => time() - $retryAfter - 5,
+        ]);
+
+    integrationAssert(
+        $updated === 1,
+        'Could not advance the interrupted job reservation.'
+    );
+
+    echo "PASS: Interrupted reservation is eligible for redelivery.\n";
+}
+
+function verifyInterruptedRedelivery(string $root): void
+{
+    $fixturePath = $root.'/interrupted-export-fixture.json';
+
+    integrationAssert(
+        is_file($fixturePath),
+        'Interrupted export fixture is missing.'
+    );
+
+    $fixture = json_decode(
+        file_get_contents($fixturePath),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $fixture['uuid'])
+        ->firstOrFail();
+
+    integrationAssert(
+        $export->status === ReportExportRequest::STATUS_FAILED,
+        'Redelivery unexpectedly changed recovered export status.'
+    );
+
+    integrationAssert(
+        $export->failure_message === 'Report generation failed.',
+        'Recovered export failure message changed.'
+    );
+
+    integrationAssert(
+        $export->storage_disk === null
+            && $export->storage_path === null
+            && $export->completed_at === null
+            && $export->expires_at === null,
+        'Recovered export acquired completion metadata.'
+    );
+
+    integrationAssert(
+        ! Storage::disk('local')->exists($fixture['path']),
+        'Redelivery recreated incomplete output.'
+    );
+
+    integrationAssert(
+        Storage::disk('local')
+            ->allFiles('report-exports/'.$export->uuid) === [],
+        'Unexpected private files exist after redelivery.'
+    );
+
+    integrationAssert(
+        DB::table('jobs')
+            ->where('queue', 'report-exports')
+            ->count() === 0,
+        'The expired reserved job was not consumed.'
+    );
+
+    integrationAssert(
+        DB::table('audit_logs')
+            ->where('event', 'reports.export.generated')
+            ->where('auditable_id', $export->id)
+            ->count() === 0,
+        'Recovered export must not have a generation audit.'
+    );
+
+    echo "PASS: Expired reservation cannot regenerate recovered export.\n";
+}
+
 try {
     $root = integrationRoot();
 
@@ -750,13 +890,16 @@ try {
         'verify-interrupted' => verifyInterruptedExport($root),
         'age-interrupted' => ageInterruptedExport($root),
         'verify-interrupted-recovery' => verifyInterruptedRecovery($root),
+        'expire-interrupted-reservation' => expireInterruptedReservation($root),
+        'verify-interrupted-redelivery' => verifyInterruptedRedelivery($root),
 
         default => throw new InvalidArgumentException(
             'Usage: php report-export-worker.php '
             .'[seed|verify|seed-revoked|verify-revoked|'
             .'seed-stale|verify-stale-dry-run|verify-stale-recovery|'
             .'seed-interrupted|verify-interrupted|'
-            .'age-interrupted|verify-interrupted-recovery]'
+            .'age-interrupted|verify-interrupted-recovery|'
+            .'expire-interrupted-reservation|verify-interrupted-redelivery]'
         ),
     };
 } catch (Throwable $exception) {
