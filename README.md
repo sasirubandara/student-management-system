@@ -681,6 +681,21 @@ Administrators can:
 - The application protects against demoting or deactivating the last active administrator.
 - Role and account-status changes use database transactions and record locking.
 
+### HTTP Security Headers and Browser Protection
+
+- Apply centralized security headers to Laravel-generated web and REST API responses.
+- Provide MIME-type sniffing protection, framing restrictions, referrer protection, and browser permission restrictions.
+- Support configurable HTTPS-only HTTP Strict Transport Security (HSTS).
+- Keep HSTS disabled by default to preserve local HTTP development compatibility.
+- Support optional report-only Content Security Policy configuration.
+- Apply the same security header baseline to Laravel-rendered exception responses.
+- Preserve existing response bodies, status codes, download behavior, and response-specific caching directives.
+- Maintain compatibility with existing Blade templates, frontend assets, academic reports, private documents, and REST API responses.
+
+Strict Content Security Policy enforcement is deferred until frontend resource compatibility has been fully evaluated. Infrastructure-generated responses and production HTTPS configuration require separate deployment verification.
+
+See [Application Security Documentation](docs/security.md) for architecture, configuration, regression testing, and deployment considerations.
+
 ## Role Permissions
 
 | Feature | Administrator | Staff |
@@ -1188,6 +1203,20 @@ The normal SQLite unit and feature test suite remains unchanged. The integration
 
 See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md) for reproduction instructions, environment requirements, and known limitations.
 
+### HTTP Security Header Regression Tests
+
+Run the dedicated security header regression suite:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/SecurityHeadersTest.php
+```
+
+The suite contains 24 regression tests covering default security headers, public and authenticated responses, authentication redirects, REST API responses, Laravel-rendered errors, conditional HSTS, optional report-only CSP, streamed downloads, and response integrity.
+
+On **December 5, 2026**, following the HTTP security header implementation, the complete local Pest regression suite passed **1,024 tests (3,741 assertions)** in 83.47 seconds.
+
+See [Application Security Documentation](docs/security.md) for configuration details and known limitations.
+
 ### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
@@ -1320,7 +1349,8 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Application security improvements.
+- Continue application security improvements, including authentication and session hardening, authorization regression coverage, input and file security, API security, security logging, automated dependency auditing, and production security configuration.
+- Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
 - Deployment preparation.
 - Performance optimization.
@@ -1437,6 +1467,10 @@ student-management-system/
 - Review authorization rules when adding new functionality.
 - Test security-sensitive changes before merging them into `main`.
 
+The application includes centralized HTTP security headers, configurable HTTPS-only HSTS, and optional report-only Content Security Policy support. Security headers complement existing authentication, authorization, private storage, and request validation controls.
+
+See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations.
+
 ## Project Status
 
 **Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation, student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
@@ -1480,6 +1514,12 @@ Academic factory integrity improvements ensure that default timetable fixtures u
 On **December 5, 2026**, the complete local regression suite reached **1,000 passing tests (3,625 assertions)** in 121.10 seconds using PHP 8.5.12. Laravel Pint passed across 303 files, Composer validation and platform requirement checks passed, no security vulnerability advisories were reported, Blade view compilation succeeded, and the Vite production build completed successfully.
 
 These results establish the local verification baseline for the factory integrity improvements. Dedicated MySQL and Linux integration compatibility is subject to GitHub Actions verification.
+
+HTTP security header hardening introduces a centralized browser security baseline for Laravel-generated web, API, download, and exception responses. Configurable HSTS and optional report-only Content Security Policy support preserve local development and existing frontend compatibility.
+
+On **December 5, 2026**, the complete local Pest regression suite passed **1,024 tests (3,741 assertions)** in 83.47 seconds using PHP 8.5.12, including 24 dedicated security header regression tests. Laravel Pint passed across 306 files, Composer validation and platform requirement checks passed, no security vulnerability advisories were reported, Blade view compilation succeeded, and the Vite production build completed successfully. Configuration caching, inspection of all security defaults, and cache clearing were also verified successfully.
+
+These results establish the local verification baseline for HTTP security header hardening. Dedicated CI workflows and production infrastructure compatibility require separate verification.
 
 These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 
