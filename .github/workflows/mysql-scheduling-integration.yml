@@ -163,3 +163,19 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 75s \
             bash tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Validate academic term coordination scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/term-examination-coordination.php
+          bash -n tests/Integration/MySQL/run-term-examination-coordination.sh
+
+      - name: Verify academic term and examination coordination
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-term-examination-coordination.sh
