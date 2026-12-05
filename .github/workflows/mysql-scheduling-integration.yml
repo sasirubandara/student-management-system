@@ -1,0 +1,181 @@
+name: MySQL Scheduling Integration
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql-scheduling:
+    name: Verify MySQL scheduling integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: integration_root_password
+          MYSQL_DATABASE: scheduling_integration_ci
+          MYSQL_USER: scheduling_ci
+          MYSQL_PASSWORD: integration_test_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pintegration_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      CI: 'true'
+      RUN_MYSQL_SCHEDULING_INTEGRATION: '1'
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: scheduling_integration_ci
+      DB_USERNAME: scheduling_ci
+      DB_PASSWORD: integration_test_password
+      DB_URL: ''
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql
+          coverage: none
+          tools: composer:v2
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare Laravel application key
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      - name: Validate MySQL integration script
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l tests/Integration/MySQL/verify-environment.php
+
+      - name: Verify isolated MySQL connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          php tests/Integration/MySQL/verify-environment.php preflight
+
+      - name: Migrate isolated MySQL database
+        run: |
+          set -euo pipefail
+          php artisan migrate --force --no-interaction
+
+      - name: Verify InnoDB scheduling prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          php tests/Integration/MySQL/verify-environment.php postmigration
+
+      - name: Validate independent-process test scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/Fixtures/lock-worker.php
+
+          bash -n tests/Integration/MySQL/run-lock-contention.sh
+
+      - name: Verify independent MySQL row-lock contention
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 45s \
+            bash tests/Integration/MySQL/run-lock-contention.sh
+
+      - name: Validate timetable concurrency scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/timetable-concurrency.php
+
+          bash -n tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Verify concurrent timetable creation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Verify concurrent teacher scheduling conflicts
+        shell: bash
+        env:
+          MYSQL_TIMETABLE_SCENARIO: teacher
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Validate examination concurrency scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/examination-concurrency.php
+          bash -n tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Verify concurrent examination creation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Verify concurrent examination rescheduling
+        shell: bash
+        env:
+          MYSQL_EXAMINATION_SCENARIO: reschedule
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Validate academic term coordination scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/term-examination-coordination.php
+          bash -n tests/Integration/MySQL/run-term-examination-coordination.sh
+
+      - name: Verify academic term and examination coordination
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-term-examination-coordination.sh
