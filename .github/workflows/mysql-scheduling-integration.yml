@@ -137,3 +137,19 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 75s \
             bash tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Validate examination concurrency scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          php -l tests/Integration/MySQL/examination-concurrency.php
+          bash -n tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Verify concurrent examination creation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-examination-concurrency.sh
