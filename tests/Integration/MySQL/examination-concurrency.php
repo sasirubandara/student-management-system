@@ -72,6 +72,12 @@ try {
     $mode = $argv[1] ?? '';
     $worker = $argv[2] ?? '';
 
+    $scenario = getenv('MYSQL_EXAMINATION_SCENARIO') ?: 'create';
+
+    if (! in_array($scenario, ['create', 'reschedule'], true)) {
+        failExamination('Unsupported examination scenario.');
+    }
+
     if (
         ! in_array($mode, ['seed', 'worker', 'verify'], true)
         || (
@@ -116,19 +122,21 @@ try {
     }
 
     if ($mode === 'seed') {
+        $yearNumber = $scenario === 'reschedule' ? 2043 : 2042;
+
         $year = AcademicYear::factory()->create([
-            'year' => 2042,
-            'name' => 'MySQL Examination Concurrency 2042',
-            'start_date' => '2042-01-01',
-            'end_date' => '2042-12-31',
+            'year' => $yearNumber,
+            'name' => 'MySQL Examination Concurrency '.$yearNumber,
+            'start_date' => "{$yearNumber}-01-01",
+            'end_date' => "{$yearNumber}-12-31",
         ]);
 
         $term = AcademicTerm::factory()->create([
             'academic_year_id' => $year->id,
             'name' => 'Term 1',
             'term_number' => 1,
-            'start_date' => '2042-01-01',
-            'end_date' => '2042-04-30',
+            'start_date' => "{$yearNumber}-01-01",
+            'end_date' => "{$yearNumber}-04-30",
         ]);
 
         $class = AcademicClass::factory()->create([
@@ -163,13 +171,41 @@ try {
             $assignments[$name] = $assignment->id;
         }
 
+        $examinationIds = [];
+
+        if ($scenario === 'reschedule') {
+            foreach (['a', 'b'] as $name) {
+                $examination = Examination::factory()->create([
+                    'teaching_assignment_id' => $assignments[$name],
+                    'academic_term_id' => $term->id,
+                    'title' => "Rescheduling Fixture {$name}",
+                    'exam_type' => Examination::TYPE_MIDTERM,
+                    'exam_date' => "{$yearNumber}-02-10",
+                    'start_time' => $name === 'a'
+                        ? '08:00:00'
+                        : '14:00:00',
+                    'end_time' => $name === 'a'
+                        ? '09:00:00'
+                        : '15:00:00',
+                    'maximum_marks' => '100.00',
+                    'pass_marks' => '40.00',
+                    'created_by' => $admin->id,
+                ]);
+
+                $examinationIds[$name] = $examination->id;
+            }
+        }
+
         examinationSignal(
             'examination-fixture.json',
             json_encode([
+                'scenario' => $scenario,
+                'year' => $yearNumber,
                 'term_id' => $term->id,
                 'class_id' => $class->id,
                 'admin_id' => $admin->id,
                 'assignments' => $assignments,
+                'examinations' => $examinationIds,
             ], JSON_THROW_ON_ERROR)
         );
 
@@ -185,6 +221,112 @@ try {
         512,
         JSON_THROW_ON_ERROR
     );
+
+    if (($fixture['scenario'] ?? null) !== $scenario) {
+        failExamination('Fixture does not match selected scenario.');
+    }
+
+    if ($mode === 'worker' && $scenario === 'reschedule') {
+        $admin = User::query()->findOrFail($fixture['admin_id']);
+
+        $examination = Examination::query()->findOrFail(
+            $fixture['examinations'][$worker]
+        );
+
+        examinationSignal(
+            "examination-{$worker}-connection",
+            (string) $identity->connection_id
+        );
+
+        examinationSignal("examination-{$worker}-ready");
+
+        awaitExaminationSignal('start-examination-workers');
+
+        examinationSignal("examination-{$worker}-attempting");
+
+        $attributes = [
+            'academic_term_id' => $fixture['term_id'],
+            'teaching_assignment_id' => $fixture['assignments'][$worker],
+            'exam_date' => $fixture['year'].'-02-10',
+            'start_time' => $worker === 'a' ? '10:00' : '11:00',
+            'end_time' => $worker === 'a' ? '11:30' : '12:30',
+        ];
+
+        try {
+            app(ExaminationSchedulingService::class)->run(
+                function () use ($examination, $attributes): array {
+                    $current = Examination::query()
+                        ->whereKey($examination->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    return array_replace([
+                        'academic_term_id' => $current->academic_term_id,
+                        'teaching_assignment_id' => $current->teaching_assignment_id,
+                        'exam_date' => $current->exam_date->toDateString(),
+                        'start_time' => substr($current->start_time, 0, 5),
+                        'end_time' => substr($current->end_time, 0, 5),
+                    ], $attributes);
+                },
+                function () use (
+                    $examination,
+                    $attributes,
+                    $admin
+                ): void {
+                    $current = Examination::query()
+                        ->whereKey($examination->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    $current->fill([
+                        'start_time' => $attributes['start_time'].':00',
+                        'end_time' => $attributes['end_time'].':00',
+                    ]);
+
+                    $changedFields = array_keys($current->getDirty());
+
+                    if (
+                        ! in_array('start_time', $changedFields, true)
+                        || ! in_array('end_time', $changedFields, true)
+                    ) {
+                        throw new LogicException(
+                            'Expected both scheduling times to change.'
+                        );
+                    }
+
+                    $current->save();
+
+                    app(AuditLogger::class)->record(
+                        event: 'examination.updated',
+                        auditable: $current,
+                        properties: [
+                            'changed_fields' => $changedFields,
+                        ],
+                        actor: $admin
+                    );
+                },
+                $examination
+            );
+
+            examinationSignal(
+                "examination-{$worker}-result",
+                'updated:'.$examination->id
+            );
+        } catch (ValidationException $exception) {
+            if (! array_key_exists('start_time', $exception->errors())) {
+                throw $exception;
+            }
+
+            examinationSignal(
+                "examination-{$worker}-result",
+                'conflict'
+            );
+        }
+
+        echo "PASS: Rescheduling worker {$worker} finished.\n";
+
+        exit(0);
+    }
 
     if ($mode === 'worker') {
         $admin = User::query()
@@ -269,6 +411,128 @@ try {
         }
 
         echo "PASS: Examination worker {$worker} finished.\n";
+        exit(0);
+    }
+
+    if ($mode === 'verify' && $scenario === 'reschedule') {
+        $results = [];
+
+        foreach (['a', 'b'] as $name) {
+            $results[$name] = trim(file_get_contents(
+                examinationFile("examination-{$name}-result")
+            ));
+        }
+
+        $successfulWorkers = [];
+
+        foreach ($results as $name => $result) {
+            if (str_starts_with($result, 'updated:')) {
+                $successfulWorkers[] = $name;
+            } elseif ($result !== 'conflict') {
+                failExamination("Unexpected worker {$name} result.");
+            }
+        }
+
+        if (
+            count($successfulWorkers) !== 1
+            || count(array_filter(
+                $results,
+                fn (string $result): bool => $result === 'conflict'
+            )) !== 1
+        ) {
+            failExamination(
+                'Expected one reschedule and one rejected conflict.'
+            );
+        }
+
+        $winner = $successfulWorkers[0];
+
+        $examinations = Examination::query()
+            ->where('academic_term_id', $fixture['term_id'])
+            ->get()
+            ->keyBy('id');
+
+        if ($examinations->count() !== 2) {
+            failExamination('Expected exactly two original examinations.');
+        }
+
+        $expected = [
+            'a' => [
+                'original' => ['08:00', '09:00'],
+                'updated' => ['10:00', '11:30'],
+            ],
+            'b' => [
+                'original' => ['14:00', '15:00'],
+                'updated' => ['11:00', '12:30'],
+            ],
+        ];
+
+        foreach (['a', 'b'] as $name) {
+            $id = (int) $fixture['examinations'][$name];
+            $examination = $examinations->get($id);
+
+            if ($examination === null) {
+                failExamination("Original examination {$name} is missing.");
+            }
+
+            $actual = [
+                substr($examination->start_time, 0, 5),
+                substr($examination->end_time, 0, 5),
+            ];
+
+            $expectedTime = $name === $winner
+                ? $expected[$name]['updated']
+                : $expected[$name]['original'];
+
+            if (
+                $actual !== $expectedTime
+                || $examination->exam_date->toDateString()
+                    !== $fixture['year'].'-02-10'
+                || (int) $examination->teaching_assignment_id
+                    !== (int) $fixture['assignments'][$name]
+            ) {
+                failExamination(
+                    "Examination {$name} has an unexpected final schedule."
+                );
+            }
+
+            if (
+                $name === $winner
+                && $results[$name] !== 'updated:'.$id
+            ) {
+                failExamination('Winner result ID is incorrect.');
+            }
+        }
+
+        $updateAudits = DB::table('audit_logs')
+            ->where('event', 'examination.updated')
+            ->where('auditable_type', (new Examination)->getMorphClass())
+            ->where('user_id', $fixture['admin_id'])
+            ->get();
+
+        if (
+            $updateAudits->count() !== 1
+            || (int) $updateAudits->first()->auditable_id
+                !== (int) $fixture['examinations'][$winner]
+        ) {
+            failExamination(
+                'Expected one update audit for the winning examination.'
+            );
+        }
+
+        $creationAudits = DB::table('audit_logs')
+            ->where('event', 'examination.created')
+            ->where('user_id', $fixture['admin_id'])
+            ->count();
+
+        if ($creationAudits !== 0) {
+            failExamination('Unexpected examination creation audit.');
+        }
+
+        echo "PASS: Exactly one examination rescheduled.\n";
+        echo "PASS: Rejected examination retained original schedule.\n";
+        echo "PASS: Exactly one matching update audit committed.\n";
+
         exit(0);
     }
 

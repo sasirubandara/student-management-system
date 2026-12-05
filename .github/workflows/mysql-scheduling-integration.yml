@@ -153,3 +153,13 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 75s \
             bash tests/Integration/MySQL/run-examination-concurrency.sh
+
+      - name: Verify concurrent examination rescheduling
+        shell: bash
+        env:
+          MYSQL_EXAMINATION_SCENARIO: reschedule
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-examination-concurrency.sh

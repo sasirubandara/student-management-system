@@ -125,4 +125,4 @@ cat "${test_dir}/worker-b.log"
 
 php tests/Integration/MySQL/examination-concurrency.php verify
 
-echo "PASS: Concurrent examination creation verified."
+echo "PASS: Examination concurrency scenario ${MYSQL_EXAMINATION_SCENARIO:-create} verified."
