@@ -66,6 +66,12 @@ try {
     $mode = $argv[1] ?? '';
     $worker = $argv[2] ?? '';
 
+    $scenario = getenv('MYSQL_TIMETABLE_SCENARIO') ?: 'class';
+
+    if (! in_array($scenario, ['class', 'teacher'], true)) {
+        failConcurrency('Unsupported timetable concurrency scenario.');
+    }
+
     if (
         ! in_array($mode, ['seed', 'worker', 'verify'], true)
         || ($mode === 'worker' && ! in_array($worker, ['a', 'b'], true))
@@ -105,43 +111,69 @@ try {
     }
 
     if ($mode === 'seed') {
+        $yearNumber = $scenario === 'teacher' ? 2041 : 2040;
+
         $year = AcademicYear::factory()->create([
-            'year' => 2040,
-            'name' => 'MySQL Concurrency 2040',
-            'start_date' => '2040-01-01',
-            'end_date' => '2040-12-31',
+            'year' => $yearNumber,
+            'name' => 'MySQL Concurrency '.$yearNumber,
+            'start_date' => $yearNumber.'-01-01',
+            'end_date' => $yearNumber.'-12-31',
         ]);
 
         $term = AcademicTerm::factory()->create([
             'academic_year_id' => $year->id,
             'name' => 'Term 1',
             'term_number' => 1,
-            'start_date' => '2040-01-01',
-            'end_date' => '2040-04-30',
-        ]);
-
-        $class = AcademicClass::factory()->create([
-            'academic_year' => 2040,
-            'status' => AcademicClass::STATUS_ACTIVE,
+            'start_date' => $yearNumber.'-01-01',
+            'end_date' => $yearNumber.'-04-30',
         ]);
 
         $subject = Subject::factory()->create([
             'status' => Subject::STATUS_ACTIVE,
         ]);
 
-        $class->subjects()->attach($subject->id);
-
         $admin = User::factory()->create([
             'role' => User::ROLE_ADMIN,
             'is_active' => true,
         ]);
 
+        $sharedClass = null;
+        $sharedTeacher = null;
+
+        if ($scenario === 'class') {
+            $sharedClass = AcademicClass::factory()->create([
+                'academic_year' => $yearNumber,
+                'status' => AcademicClass::STATUS_ACTIVE,
+            ]);
+
+            $sharedClass->subjects()->attach($subject->id);
+        } else {
+            $sharedTeacher = Teacher::factory()->create([
+                'status' => Teacher::STATUS_ACTIVE,
+            ]);
+        }
+
         $assignments = [];
 
         foreach (['a', 'b'] as $name) {
-            $teacher = Teacher::factory()->create([
-                'status' => Teacher::STATUS_ACTIVE,
-            ]);
+            $class = $sharedClass;
+
+            if ($class === null) {
+                $class = AcademicClass::factory()->create([
+                    'academic_year' => $yearNumber,
+                    'status' => AcademicClass::STATUS_ACTIVE,
+                ]);
+
+                $class->subjects()->attach($subject->id);
+            }
+
+            $teacher = $sharedTeacher;
+
+            if ($teacher === null) {
+                $teacher = Teacher::factory()->create([
+                    'status' => Teacher::STATUS_ACTIVE,
+                ]);
+            }
 
             $assignment = TeachingAssignment::factory()->create([
                 'teacher_id' => $teacher->id,
@@ -153,6 +185,7 @@ try {
         }
 
         $fixture = [
+            'scenario' => $scenario,
             'term_id' => $term->id,
             'admin_id' => $admin->id,
             'assignments' => $assignments,
@@ -174,6 +207,10 @@ try {
         512,
         JSON_THROW_ON_ERROR
     );
+
+    if (($fixture['scenario'] ?? null) !== $scenario) {
+        failConcurrency('Fixture does not match selected scenario.');
+    }
 
     if ($mode === 'worker') {
         $admin = User::query()->findOrFail($fixture['admin_id']);
@@ -234,6 +271,34 @@ try {
         failConcurrency('Expected exactly one creation and one conflict.');
     }
 
+    $assignmentA = TeachingAssignment::query()
+        ->findOrFail($fixture['assignments']['a']);
+
+    $assignmentB = TeachingAssignment::query()
+        ->findOrFail($fixture['assignments']['b']);
+
+    if ($scenario === 'teacher') {
+        if (
+            $assignmentA->teacher_id !== $assignmentB->teacher_id
+            || $assignmentA->academic_class_id
+                === $assignmentB->academic_class_id
+        ) {
+            failConcurrency(
+                'Teacher scenario must use one teacher and two classes.'
+            );
+        }
+    } else {
+        if (
+            $assignmentA->academic_class_id
+                !== $assignmentB->academic_class_id
+            || $assignmentA->teacher_id === $assignmentB->teacher_id
+        ) {
+            failConcurrency(
+                'Class scenario must use one class and two teachers.'
+            );
+        }
+    }
+
     $entries = DB::table('timetable_entries')
         ->where('academic_term_id', $fixture['term_id'])
         ->get();
@@ -274,6 +339,7 @@ try {
 
     $totalCreationAudits = DB::table('audit_logs')
         ->where('event', 'timetable.entry.created')
+        ->where('user_id', $fixture['admin_id'])
         ->count();
 
     if ($totalCreationAudits !== 1) {

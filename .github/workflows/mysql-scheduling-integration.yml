@@ -127,3 +127,13 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 75s \
             bash tests/Integration/MySQL/run-timetable-concurrency.sh
+
+      - name: Verify concurrent teacher scheduling conflicts
+        shell: bash
+        env:
+          MYSQL_TIMETABLE_SCENARIO: teacher
+        run: |
+          set -euo pipefail
+
+          timeout --signal=TERM --kill-after=5s 75s \
+            bash tests/Integration/MySQL/run-timetable-concurrency.sh
