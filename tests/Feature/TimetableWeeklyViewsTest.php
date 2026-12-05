@@ -52,13 +52,6 @@ it('displays scheduled lessons for the selected academic term', function (): voi
 
     $class = $entry->teachingAssignment->academicClass;
 
-    $term = $entry->academicTerm;
-
-    // Align the class's academic year with the selected term.
-    $class->update([
-        'academic_year' => $term->academicYear->year,
-    ]);
-
     $this->actingAs($admin)
         ->get(route('timetables.classes.show', [
             'academicClass' => $class,

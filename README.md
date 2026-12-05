@@ -1091,7 +1091,7 @@ These tests cover authentication, archived-student authorization, valid and inva
 php -d memory_limit=512M vendor/bin/pest
 ```
 
-On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. On December 2, 2026, the complete local Pest suite passed **967 tests (3,518 assertions)** in 69.57 seconds with `php -d memory_limit=512M vendor/bin/pest`. This represents the recorded local regression baseline for that development stage.
+On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. On December 2, 2026, the complete local Pest suite passed **967 tests (3,518 assertions)** in 69.57 seconds with `php -d memory_limit=512M vendor/bin/pest`. This represents the recorded local regression baseline for that development stage. On **December 5, 2026**, following the academic factory integrity improvements, the complete local Pest regression suite passed **1,000 tests (3,625 assertions)** in 121.10 seconds using `php -d memory_limit=512M vendor/bin/pest`.
 
 Run the application settings and localization tests:
 
@@ -1138,7 +1138,34 @@ php artisan test tests/Feature/TimetableAcademicYearIntegrityTest.php
 php artisan test tests/Feature/TimetableCalendarCoordinationTest.php
 ```
 
-The timetable tests cover lesson validation, overlapping time slots, permissions, HTTP workflows, class and teacher weekly views, academic-year integrity, and related-record safeguards. The class weekly view also rejects a registered term from another academic year. Factory-generated timetable data must use an academic term and teaching assignment whose class years agree; the default factories may create them independently, so tests requiring a valid pairing should explicitly align those relationships.
+The timetable tests cover lesson validation, overlapping time slots, permissions, HTTP workflows, class and teacher weekly views, academic-year integrity, and related-record safeguards. The class weekly view also rejects a registered term from another academic year. The timetable entry factory generates matching academic-term and class-year relationships by default. The academic term factory derives default term dates from the associated academic-year boundaries. Explicitly supplied attributes and relationships remain supported, including intentionally inconsistent fixtures for negative regression tests.
+
+### Academic Factory Integrity Tests
+
+Run the dedicated factory integrity regression tests:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/TimetableFactoryIntegrityTest.php
+```
+
+The suite contains 15 regression tests covering:
+
+- Academic term dates derived from parent academic-year boundaries.
+- Academic years spanning multiple calendar years.
+- Short academic-year periods.
+- Consistent default timetable relationships.
+- Multiple generated timetable fixtures.
+- Explicit academic term and teaching assignment overrides.
+- Reuse of existing academic years and terms.
+- Nested factory relationship overrides.
+- Laravel factory association methods.
+- Preservation of explicitly supplied attributes and intentionally inconsistent relationships for negative tests.
+
+Default academic terms use an approximately three-month inclusive period, capped at the parent academic year's end date.
+
+When only a teaching assignment is supplied, the timetable factory resolves a compatible academic year and reuses the first available term in term-number order, or generates a term when necessary.
+
+These behaviors improve test fixture reliability without changing production scheduling rules, database schemas, or existing academic records.
 
 ### MySQL Scheduling Integration Tests
 
@@ -1293,7 +1320,6 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Make timetable test factories generate matching academic-term and class-year relationships by default.
 - Application security improvements.
 - Database backup and recovery.
 - Deployment preparation.
@@ -1448,6 +1474,12 @@ The asynchronous report export backend supports request creation, queued PDF/XLS
 Automated testing and GitHub Actions support the development workflow. On **December 2, 2026**, the recorded local Pest regression baseline completed **967 tests (3,518 assertions)** using `php -d memory_limit=512M vendor/bin/pest` on PHP 8.5.12. Laravel Pint, Composer validation, Composer security auditing, and the production Vite build also passed during that development checkpoint.
 
 On **December 5, 2026**, Laravel CI, Report Export Linux Integration, and MySQL Scheduling Integration completed successfully against commit `6313b88` during verification of PR #66.
+
+Academic factory integrity improvements ensure that default timetable fixtures use matching academic-term and class-year relationships and that generated academic term dates remain within their parent academic-year boundaries. Explicit factory customization and intentionally inconsistent negative-test fixtures remain supported.
+
+On **December 5, 2026**, the complete local regression suite reached **1,000 passing tests (3,625 assertions)** in 121.10 seconds using PHP 8.5.12. Laravel Pint passed across 303 files, Composer validation and platform requirement checks passed, no security vulnerability advisories were reported, Blade view compilation succeeded, and the Vite production build completed successfully.
+
+These results establish the local verification baseline for the factory integrity improvements. Dedicated MySQL and Linux integration compatibility is subject to GitHub Actions verification.
 
 These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 
