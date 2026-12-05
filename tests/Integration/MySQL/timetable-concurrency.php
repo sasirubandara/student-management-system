@@ -103,7 +103,8 @@ try {
     }
 
     $identity = DB::selectOne(
-        'SELECT DATABASE() AS database_name'
+        'SELECT DATABASE() AS database_name,
+                CONNECTION_ID() AS connection_id'
     );
 
     if ($identity?->database_name !== 'scheduling_integration_ci') {
@@ -214,6 +215,11 @@ try {
 
     if ($mode === 'worker') {
         $admin = User::query()->findOrFail($fixture['admin_id']);
+
+        writeSignal(
+            "timetable-{$worker}-connection",
+            (string) $identity->connection_id
+        );
 
         writeSignal("timetable-{$worker}-ready");
 

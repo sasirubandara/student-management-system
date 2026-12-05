@@ -20,6 +20,21 @@ worker_a_pid=""
 worker_b_pid=""
 
 cleanup() {
+    local exit_code=$?
+
+    if (( exit_code != 0 )); then
+        echo "::error::Timetable concurrency test failed."
+
+        for name in holder worker-a worker-b; do
+            log_file="${test_dir}/${name}.log"
+
+            if [[ -f "$log_file" ]]; then
+                echo "===== ${name} output ====="
+                cat "$log_file"
+            fi
+        done
+    fi
+
     for pid in "$worker_a_pid" "$worker_b_pid" "$holder_pid"; do
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             kill -TERM "$pid" 2>/dev/null || true
@@ -78,6 +93,26 @@ worker_b_pid=$!
 
 wait_for_marker timetable-a-ready "$worker_a_pid"
 wait_for_marker timetable-b-ready "$worker_b_pid"
+
+holder_connection="$(cat "${test_dir}/holder-connection")"
+connection_a="$(cat "${test_dir}/timetable-a-connection")"
+connection_b="$(cat "${test_dir}/timetable-b-connection")"
+
+if [[ ! "$holder_connection" =~ ^[0-9]+$ ||
+      ! "$connection_a" =~ ^[0-9]+$ ||
+      ! "$connection_b" =~ ^[0-9]+$ ]]; then
+    echo "Invalid MySQL connection ID."
+    exit 1
+fi
+
+if [[ "$connection_a" == "$connection_b" ||
+      "$connection_a" == "$holder_connection" ||
+      "$connection_b" == "$holder_connection" ]]; then
+    echo "Expected three independent MySQL connections."
+    exit 1
+fi
+
+echo "PASS: Independent timetable database connections verified."
 
 # Release both workers from their start barrier.
 touch "${test_dir}/start-timetable-workers"
