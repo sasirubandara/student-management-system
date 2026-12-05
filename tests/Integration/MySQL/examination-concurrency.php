@@ -140,7 +140,7 @@ try {
         ]);
 
         $class = AcademicClass::factory()->create([
-            'academic_year' => 2042,
+            'academic_year' => $yearNumber,
             'status' => AcademicClass::STATUS_ACTIVE,
         ]);
 

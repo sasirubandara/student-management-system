@@ -20,6 +20,21 @@ worker_a_pid=""
 worker_b_pid=""
 
 cleanup() {
+    local exit_code=$?
+
+    if (( exit_code != 0 )); then
+        echo "::error::Examination concurrency test failed."
+
+        for name in holder worker-a worker-b; do
+            log_file="${test_dir}/${name}.log"
+
+            if [[ -f "$log_file" ]]; then
+                echo "===== ${name} output ====="
+                cat "$log_file"
+            fi
+        done
+    fi
+
     for pid in "$worker_a_pid" "$worker_b_pid" "$holder_pid"; do
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             kill -TERM "$pid" 2>/dev/null || true
