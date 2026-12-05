@@ -4,7 +4,7 @@
 
 A web-based Student Management System built with PHP and Laravel. The application provides student and teacher management, academic year and term management, academic class and subject management, class-subject assignments, teacher-class-subject assignments, student enrollment management, student promotion and academic progression, academic timetable and scheduling management, examination timetable and scheduling integration, subject-based attendance management, examination and grade management, academic reports, student CSV import and export, student document management, in-app notifications, audit logs and activity history, a versioned read-only REST API with Laravel Sanctum token authentication, authentication, role-based authorization, administrator-controlled user account management, advanced search and filtering, dashboard analytics, and centralized application settings and configuration management.
 
-This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows. The current feature branch adds a secure asynchronous academic PDF/XLSX export backend; the user-facing Export Center remains planned separately.
+This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows. The application includes a secure asynchronous academic PDF/XLSX export backend and user-facing Export Center, dedicated Linux report export integration tests, and automated MySQL scheduling concurrency regression tests.
 
 ## Features
 
@@ -288,6 +288,10 @@ Successful timetable changes are recorded as `timetable.entry.created`, `timetab
 
 On an isolated local **MySQL 8.0 / InnoDB** database, independent PHP workers verified shared-row lock contention, competing creations for the same schedule slot, overlapping teacher lessons across different classes, scheduling competing with teacher deactivation, and class creation competing with academic-year renumbering. In the observed runs, invalid simultaneous outcomes were rejected and the committed records and audit counts remained consistent. These targeted experiments supplement the automated SQLite suite; they do **not** prove all possible orderings or protect direct database writers that bypass the participating application transaction protocol. The temporary test scripts and local database credentials are not part of the repository.
 
+The dedicated MySQL Scheduling Integration workflow now provides automated regression coverage for independent row-lock contention, overlapping lessons for the same class, and overlapping lessons involving the same teacher across different classes. The tests verify distinct database connections, committed timetable entries, rejected conflicts, and matching audit events.
+
+See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md) for the test architecture, reproduction instructions, verified scenarios, and limitations.
+
 ### Attendance Management
 
 - Create subject-based attendance sessions linked to teaching assignments.
@@ -375,7 +379,15 @@ The existing `examinations` table gains nullable `academic_term_id`, `start_time
 
 **MySQL concurrency verification and limitations**
 
-On an isolated local MySQL 8.0.36/InnoDB database, targeted feature tests and independent PHP-worker experiments verified both shared row locks and three scheduling races: overlapping examinations for the same class, overlapping examinations involving the same teacher across different classes, and a creation competing with an overlapping reschedule. The observed results committed only valid schedules and rejected conflicting operations. These are selected local experiments, not permanent cross-process regression tests or proof of every possible interleaving. Direct database writers or other application paths that bypass the shared transaction protocol are not covered by this guarantee.
+Earlier independent PHP-worker experiments on an isolated MySQL 8.0.36/InnoDB database verified selected examination scheduling races, including same-class conflicts, cross-class teacher conflicts, and competing creation and rescheduling operations.
+
+The dedicated MySQL integration suite now provides repeatable regression tests for concurrent same-class examination creation, concurrent examination rescheduling, and academic term modification competing with examination creation.
+
+The automated scenarios verify committed examination records, preservation of rejected schedules, academic term boundaries, and corresponding audit events. Historical manual experiments cover additional scenarios that are not yet included in the automated suite.
+
+These checks provide targeted concurrency regression coverage rather than proof of every possible transaction interleaving. Direct database writers that bypass the participating application transaction protocol are outside the verified scope.
+
+See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md).
 
 ### Academic Reports
 
@@ -450,7 +462,7 @@ In addition to the existing direct PDF/XLSX downloads, the application includes 
 - Use atomic job claiming, per-attempt processing tokens, conditional completion, and per-attempt file paths to guard against duplicate and outdated workers. Generation audit logging participates in the completion transaction.
 - Provide dry-run-by-default maintenance commands for stale/expired exports and pending-request redispatch. File cleanup can require subsequent passes after worker failure.
 - Select the asynchronous PDF renderer with `REPORT_EXPORT_PDF_RENDERER=dompdf` (default) or `chrome`. Chromium requires a compatible browser executable; all three real academic report PDFs were visually inspected with Chromium on Windows, including Sinhala and Tamil text in the student report.
-- Retain the existing synchronous browser download routes; the **user-facing background Export Center is not part of this feature** and is planned in [Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
+- Retain the existing synchronous browser download routes alongside the user-facing background Export Center implemented under [Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
 
 The asynchronous export backend requires a dedicated `report-exports` queue worker and the appropriate database migrations. Linux integration tests under [Issue #62](https://github.com/sasirubandara/student-management-system/issues/62) exercise real database queue processing, safe failure and recovery, worker interruption, timeout handling, and optional Chromium PDF generation. These CI checks use isolated synthetic data; production workload capacity, browser memory requirements, process supervision, and graceful shutdown behavior must still be validated for the target deployment environment. See [Academic Report Export Performance and Reliability](docs/report-export-performance.md) for reproduction instructions and limitations.
 
@@ -1022,7 +1034,9 @@ php artisan test tests/Feature/ExaminationSubjectIntegrityTest.php
 php artisan test tests/Feature/ExaminationTeachingAssignmentIntegrityTest.php
 ```
 
-These suites cover optional scheduling, term and time validation, class/teacher conflicts, timetable permissions and filters, legacy examination compatibility, rescheduling, and linked-record safeguards. Automated tests use the in-memory SQLite configuration by default. Selected local MySQL feature tests and independent-process scheduling races were additionally verified using an isolated database; temporary credentials and worker scripts are not committed.
+These suites cover optional scheduling, term and time validation, class/teacher conflicts, timetable permissions and filters, legacy examination compatibility, rescheduling, and linked-record safeguards. The normal automated test suite uses the in-memory SQLite configuration by default.
+
+Dedicated MySQL integration tests supplement these feature tests with independent-process examination creation, rescheduling, and academic term coordination scenarios. See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md).
 
 Run the academic class management and calendar integration tests:
 
@@ -1077,7 +1091,7 @@ These tests cover authentication, archived-student authorization, valid and inva
 php -d memory_limit=512M vendor/bin/pest
 ```
 
-On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. On December 2, 2026, the complete local Pest suite passed **967 tests (3,518 assertions)** in 69.57 seconds with `php -d memory_limit=512M vendor/bin/pest`; GitHub CI remains to be verified after pushing the branch.
+On **November 29, 2026**, this command completed **803 tests and 2,889 assertions** on the `feature/examination-timetable-scheduling` branch using the default in-memory SQLite test database. Targeted runs against an isolated MySQL 8.0.36 database passed **34 tests and 101 assertions**, and a separately executed legacy examination-update test passed **1 test and 5 assertions**. Independent PHP-worker experiments also verified the selected examination scheduling races described above. These historical results were recorded before the REST API feature. Following the REST API implementation, the complete local regression suite passed 866 tests (3,069 assertions) using php -d memory_limit=512M vendor/bin/pest on November 29, 2026. The 512 MB allowance is a local testing workaround, not a measured production requirement. On December 2, 2026, the complete local Pest suite passed **967 tests (3,518 assertions)** in 69.57 seconds with `php -d memory_limit=512M vendor/bin/pest`. This represents the recorded local regression baseline for that development stage.
 
 Run the application settings and localization tests:
 
@@ -1126,7 +1140,28 @@ php artisan test tests/Feature/TimetableCalendarCoordinationTest.php
 
 The timetable tests cover lesson validation, overlapping time slots, permissions, HTTP workflows, class and teacher weekly views, academic-year integrity, and related-record safeguards. The class weekly view also rejects a registered term from another academic year. Factory-generated timetable data must use an academic term and teaching assignment whose class years agree; the default factories may create them independently, so tests requiring a valid pairing should explicitly align those relationships.
 
-Independent-process MySQL concurrency probes were run locally against a dedicated database, separate from the SQLite unit and feature suite. Those temporary probes are not committed regression tests; repeatable MySQL integration coverage remains an area for future improvement.
+### MySQL Scheduling Integration Tests
+
+The project includes a dedicated MySQL 8.0/InnoDB integration suite under `tests/Integration/MySQL`.
+
+The automated scenarios cover:
+
+- Independent PHP-process row-lock contention.
+- Concurrent timetable creation involving a shared class.
+- Concurrent timetable creation involving a shared teacher across different classes.
+- Concurrent same-class examination creation.
+- Concurrent same-class examination rescheduling.
+- Academic term modification competing with examination creation.
+
+The suite verifies independent database connections, selected concurrency coordination points, committed database state, rejected-operation integrity, and corresponding audit events.
+
+These tests execute through the dedicated **MySQL Scheduling Integration** GitHub Actions workflow using a disposable database and synthetic academic records.
+
+The normal SQLite unit and feature test suite remains unchanged. The integration scripts must not be executed against ordinary development or production databases.
+
+See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md) for reproduction instructions, environment requirements, and known limitations.
+
+### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
 
@@ -1202,6 +1237,25 @@ The workflow:
 
 The workflow uses SQLite for automated testing and does not require access to the local development database.
 
+### Dedicated Integration Workflows
+
+In addition to the standard Laravel CI workflow, the project includes dedicated integration workflows for database-specific scheduling behavior and Linux report export processing.
+
+| Workflow | Purpose |
+|---|---|
+| Laravel CI | Application regression testing and frontend build verification using SQLite. |
+| Report Export Linux Integration | Linux queue-worker processing, export recovery, worker interruption, and Chromium PDF generation. |
+| MySQL Scheduling Integration | Independent-process MySQL/InnoDB scheduling concurrency and database integrity verification. |
+
+The MySQL Scheduling Integration workflow uses Ubuntu 24.04, PHP 8.4, and an isolated MySQL 8.0 service.
+
+Integration workflows complement the normal automated test suite and use synthetic data without requiring access to production systems.
+
+See the following documentation for additional details:
+
+- [Academic Report Export Performance and Reliability](docs/report-export-performance.md)
+- [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md)
+
 ## Development Workflow
 
 The project follows an incremental feature-based Git workflow.
@@ -1236,9 +1290,9 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 
 ### Further Quality Improvements
 
-- Complete real-world deployment benchmarking, including Linux queue-worker limits and Chromium process-level memory, after the asynchronous export backend from Issue #59 is merged.
-- Build the asynchronous academic report Export Center and progress tracking UI ([Issue #60](https://github.com/sasirubandara/student-management-system/issues/60)).
-- Additional automated test coverage, including repeatable cross-process MySQL timetable and examination concurrency tests, rescheduling races, and lock-ordering scenarios.
+- Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
+- Extend Export Center browser interaction testing and deployment verification.
+- Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
 - Make timetable test factories generate matching academic-term and class-year relationships by default.
 - Application security improvements.
 - Database backup and recovery.
@@ -1294,6 +1348,8 @@ student-management-system/
 │           └── documents/
 ├── docs/
 │   ├── academic-calendar.md
+│   ├── mysql-scheduling-integration.md
+│   ├── report-export-center.md
 │   ├── report-export-performance.md
 │   └── rest-api.md
 ├── routes/
@@ -1304,6 +1360,8 @@ student-management-system/
 ├── tests/
 │   ├── Benchmarks/
 │   ├── Feature/
+│   ├── Integration/
+│   │   └── MySQL/
 │   └── Unit/
 ├── .github/
 │   └── workflows/
@@ -1365,7 +1423,7 @@ Student records can be imported and exported using CSV files. The import functio
 
 Student document management allows administrators and staff to upload, view, and download documents associated with student profiles according to their permissions. Supported formats include PDF, JPG, JPEG, and PNG, with a maximum upload size of 5 MB. Documents are stored using generated filenames in private storage. Document downloads enforce authentication and student ownership checks, while document deletion is restricted to administrators.
 
-The timetable module provides term-specific weekly lesson schedules for classes and teachers, with administrator-only scheduling changes and staff read access. It rejects conflicting class or teacher lessons, protects related records against incompatible edits, and audits committed timetable changes. The examination scheduling integration additionally provides term-filtered class examination timetables, rejects class and teacher examination conflicts, and protects associated academic records. Targeted independent-process MySQL checks verified selected lesson and examination concurrency scenarios, without claiming exhaustive concurrency safety.
+The timetable module provides term-specific weekly lesson schedules for classes and teachers, with administrator-only scheduling changes and staff read access. It rejects conflicting class or teacher lessons, protects related records against incompatible edits, and audits committed timetable changes. The examination scheduling integration additionally provides term-filtered class examination timetables, rejects class and teacher examination conflicts, and protects associated academic records. Dedicated automated MySQL/InnoDB integration tests verify selected timetable creation conflicts, examination creation and rescheduling conflicts, academic term coordination, committed database state, and audit integrity using independent PHP processes. These tests supplement earlier manual concurrency experiments without claiming exhaustive concurrency safety.
 
 The dashboard displays summary cards, enrollment and attendance status totals, upcoming examinations, and recent student, enrollment, and attendance records. Archived student and teacher counts are visible to administrators only.
 
@@ -1385,11 +1443,13 @@ The application settings module provides administrator-controlled institution in
 
 The REST API offers read-only, paginated academic directories and token-management endpoints under `/api/v1`. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the `read` token ability, and existing resource policies. API Resources expose only approved fields. The earlier REST API regression run completed 866 tests and 3,069 assertions on November 29, 2026.
 
-The new asynchronous report export backend supports request creation, queued PDF/XLSX generation, processing-state tracking, authorization-controlled private download, recovery commands, and configurable DomPDF/Chromium PDF rendering. It is in feature-branch verification for [Issue #59](https://github.com/sasirubandara/student-management-system/issues/59), not yet merged into `main`. The existing synchronous report interface remains in place. The separate user-facing Export Center is tracked by Issue #60.
+The asynchronous report export backend supports request creation, queued PDF/XLSX generation, processing-state tracking, authorization-controlled private downloads, recovery commands, and configurable DomPDF/Chromium PDF rendering. The backend (Issue #59) and user-facing Export Center (Issue #60) are implemented. Dedicated Linux integration verification was merged through PR #64, closing Issue #62. Existing synchronous report downloads remain available. See the [Export Center guide](docs/report-export-center.md).
 
-Automated testing and GitHub Actions support the development workflow. On **December 2, 2026**, the complete local Pest suite passed **967 tests (3,518 assertions)** using `php -d memory_limit=512M vendor/bin/pest` on PHP 8.5.12. Laravel Pint passed (290 files), Composer validation and security audit passed, and the production Vite build succeeded. This is a local verification result, not confirmation of GitHub Actions or Linux production worker operation. The export migration was successfully previewed but remains unapplied on the developer's MySQL database. Previous local MySQL/InnoDB concurrency probes on timetables, examinations, and promotions were targeted checks rather than exhaustive concurrency certification.
+Automated testing and GitHub Actions support the development workflow. On **December 2, 2026**, the recorded local Pest regression baseline completed **967 tests (3,518 assertions)** using `php -d memory_limit=512M vendor/bin/pest` on PHP 8.5.12. Laravel Pint, Composer validation, Composer security auditing, and the production Vite build also passed during that development checkpoint.
 
-**Current feature branch:** `feature/report-export-performance-optimization` — Issue #59, awaiting final documentation review, commit, pull request, CI, and merge.
+On **December 5, 2026**, Laravel CI, Report Export Linux Integration, and MySQL Scheduling Integration completed successfully against commit `6313b88` during verification of PR #66.
+
+These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 
 ---
 
