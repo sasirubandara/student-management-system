@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -67,4 +68,43 @@ it('applies session authentication to protected application routes', function ()
         expect($middleware)
             ->toContain(AuthenticateSession::class);
     }
+});
+
+it('applies authentication version enforcement to protected application routes', function (string $routeName): void {
+    $route = app('router')
+        ->getRoutes()
+        ->getByName($routeName);
+
+    expect($route)->not->toBeNull();
+
+    expect($route->gatherMiddleware())
+        ->toContain(
+            'auth',
+            'active',
+            'auth.version',
+            'auth.session'
+        );
+})->with([
+    'dashboard' => ['dashboard'],
+    'personal profile' => ['profile.edit'],
+    'password management' => ['profile.password.update'],
+    'student directory' => ['students.index'],
+    'teacher directory' => ['teachers.index'],
+    'academic reports' => ['reports.index'],
+    'report export center' => ['reports.exports.index'],
+    'user management' => ['users.index'],
+    'audit logs' => ['audit-logs.index'],
+    'application settings' => ['settings.edit'],
+]);
+
+it('registers the authentication version middleware alias correctly', function (): void {
+    $middleware = app('router')->getMiddleware();
+
+    expect($middleware)
+        ->toHaveKey('auth.version');
+
+    expect($middleware['auth.version'])
+        ->toBe(
+            EnsureAuthenticationVersionIsCurrent::class
+        );
 });

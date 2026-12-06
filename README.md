@@ -689,12 +689,29 @@ Administrators can:
 - Keep HSTS disabled by default to preserve local HTTP development compatibility.
 - Support optional report-only Content Security Policy configuration.
 - Apply the same security header baseline to Laravel-rendered exception responses.
-- Preserve existing response bodies, status codes, download behavior, and response-specific caching directives.
+- Preserve existing response bodies, status codes, download behavior, and restrictive response-specific caching directives.
 - Maintain compatibility with existing Blade templates, frontend assets, academic reports, private documents, and REST API responses.
 
 Strict Content Security Policy enforcement is deferred until frontend resource compatibility has been fully evaluated. Infrastructure-generated responses and production HTTPS configuration require separate deployment verification.
 
 See [Application Security Documentation](docs/security.md) for architecture, configuration, regression testing, and deployment considerations.
+
+### Authentication and Session Security Hardening
+
+- Centralized authentication version enforcement on protected web application routes.
+- Database-backed session revocation after password changes and account deactivation.
+- Transactional authentication state updates with rollback regression coverage.
+- Persistent remember-me credential rotation following security-sensitive account changes.
+- Preservation of the current authenticated session following successful password changes.
+- Protection against outdated and unversioned authenticated sessions.
+- Dedicated web login rate limiting with IP-wide and account-and-IP protection.
+- Centralized confidential response caching restrictions.
+- Explicit session cookie configuration and production security guidance.
+- Automated authentication lifecycle, remember-me, cookie, rate-limiting, and middleware regression coverage.
+
+The implementation preserves existing role-based authorization, active-account enforcement, REST API authentication, and report download compatibility.
+
+See [Application Security Documentation](docs/security.md) for authentication lifecycle architecture, deployment considerations, configuration requirements, and verified implementation limitations.
 
 ## Role Permissions
 
@@ -1217,6 +1234,20 @@ On **December 5, 2026**, following the HTTP security header implementation, the 
 
 See [Application Security Documentation](docs/security.md) for configuration details and known limitations.
 
+### Authentication and Session Security Regression Tests
+
+Run the dedicated authentication and session security regression suites:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/AuthenticationVersionTest.php tests/Feature/AuthenticationSessionSecurityTest.php tests/Feature/RememberMeSecurityTest.php tests/Feature/LoginRateLimitingTest.php tests/Feature/SensitiveResponseCachingTest.php tests/Feature/SessionCookieSecurityTest.php tests/Feature/WebMiddlewareConfigurationTest.php
+```
+
+Authentication and session security hardening adds 107 automated regression cases covering account authentication versions, session revocation, transaction rollback, remember-me authentication, login rate limiting, confidential response caching, cookie security, and middleware configuration.
+
+On **December 6, 2026**, the complete local Pest regression suite passed **1,131 tests (4,433 assertions)** in 109.66 seconds using PHP 8.5.12.
+
+See [Application Security Documentation](docs/security.md) for the implementation architecture and verification limitations.
+
 ### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
@@ -1349,7 +1380,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Continue application security improvements, including authentication and session hardening, authorization regression coverage, input and file security, API security, security logging, automated dependency auditing, and production security configuration.
+- Continue application security improvements following authentication and session hardening, including authorization regression coverage, input and file security, API security, security logging, automated dependency auditing, and production security configuration.
 - Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
 - Deployment preparation.
@@ -1469,6 +1500,8 @@ student-management-system/
 
 The application includes centralized HTTP security headers, configurable HTTPS-only HSTS, and optional report-only Content Security Policy support. Security headers complement existing authentication, authorization, private storage, and request validation controls.
 
+Authentication and session security is strengthened through versioned authentication state, database-backed session revocation, persistent credential rotation, layered web login rate limiting, and centralized sensitive response cache protection. Production session cookie and HTTPS configuration require environment-specific verification.
+
 See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations.
 
 ## Project Status
@@ -1520,6 +1553,14 @@ HTTP security header hardening introduces a centralized browser security baselin
 On **December 5, 2026**, the complete local Pest regression suite passed **1,024 tests (3,741 assertions)** in 83.47 seconds using PHP 8.5.12, including 24 dedicated security header regression tests. Laravel Pint passed across 306 files, Composer validation and platform requirement checks passed, no security vulnerability advisories were reported, Blade view compilation succeeded, and the Vite production build completed successfully. Configuration caching, inspection of all security defaults, and cache clearing were also verified successfully.
 
 These results establish the local verification baseline for HTTP security header hardening. Dedicated CI workflows and production infrastructure compatibility require separate verification.
+
+Authentication and session security hardening introduces versioned authentication state, transactional session lifecycle protection, remember-me credential revocation, dedicated web login rate limiting, and confidential response cache protection.
+
+On **December 6, 2026**, the complete local Pest regression suite passed **1,131 tests (4,433 assertions)** in 109.66 seconds using PHP 8.5.12, including 107 newly added authentication and session security regression cases. Laravel Pint passed across 316 files, Composer validation and platform requirements passed, no security vulnerability advisories were reported, and the Vite production build completed successfully.
+
+Configuration, route, event, and Blade caching were verified successfully. The authentication version migration was also applied to the local development database.
+
+These results establish the local verification baseline for authentication and session security hardening. Production infrastructure compatibility and dedicated CI workflow results require separate verification.
 
 These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 
