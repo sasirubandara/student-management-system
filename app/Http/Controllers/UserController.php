@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\SessionLifecycleService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ use Illuminate\View\View;
 class UserController extends Controller
 {
     /**
-     * Display registered users with optional search.
+- Display registered users with optional search.
      */
     public function index(Request $request): View
     {
@@ -41,7 +42,7 @@ class UserController extends Controller
     }
 
     /**
-     * Display the staff account creation form.
+- Display the staff account creation form.
      */
     public function create(): View
     {
@@ -51,7 +52,7 @@ class UserController extends Controller
     }
 
     /**
-     * Create a new staff account.
+- Create a new staff account.
      */
     public function store(
         Request $request,
@@ -92,7 +93,7 @@ class UserController extends Controller
     }
 
     /**
-     * Update a user's role while preserving at least one active administrator.
+- Update a user's role while preserving at least one active administrator.
      */
     public function updateRole(
         Request $request,
@@ -189,12 +190,13 @@ class UserController extends Controller
     }
 
     /**
-     * Activate or deactivate a user account.
+- Activate or deactivate a user account.
      */
     public function updateStatus(
         Request $request,
         User $user,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        SessionLifecycleService $sessionLifecycleService
     ): RedirectResponse {
         Gate::authorize('updateStatus', $user);
 
@@ -208,7 +210,8 @@ class UserController extends Controller
             $request,
             $user,
             $isActive,
-            $auditLogger
+            $auditLogger,
+            $sessionLifecycleService
         ): void {
 
             // Lock administrator records to protect administrator access.
@@ -267,6 +270,16 @@ class UserController extends Controller
                 $targetUser->update([
                     'is_active' => $isActive,
                 ]);
+
+                if (! $isActive) {
+                    $sessionLifecycleService->advanceAuthenticationVersion(
+                        $targetUser
+                    );
+
+                    $sessionLifecycleService->revokeDatabaseSessions(
+                        $targetUser
+                    );
+                }
 
                 $auditLogger->record(
                     'user.status_updated',

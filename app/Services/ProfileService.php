@@ -6,15 +6,18 @@ use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ProfileService
 {
+    public function __construct(
+        private readonly SessionLifecycleService $sessionLifecycleService
+    ) {}
+
     /**
-     * Update the authenticated user's personal information.
+- Update the authenticated user's personal information.
      *
-     * @param  array<string, mixed>  $attributes
+- @param  array<string, mixed>  $attributes
      */
     public function update(
         User $user,
@@ -74,7 +77,7 @@ class ProfileService
     }
 
     /**
-     * Change the authenticated user's password.
+- Change the authenticated user's password.
      */
     public function updatePassword(
         User $user,
@@ -113,11 +116,13 @@ class ProfileService
 
             $profile->password = $newPassword;
 
-            $profile->setRememberToken(
-                Str::random(60)
+            $this->sessionLifecycleService->advanceAuthenticationVersion(
+                $profile
             );
 
-            $profile->save();
+            $this->sessionLifecycleService->revokeDatabaseSessions(
+                $profile
+            );
 
             return $profile;
         }, 3);

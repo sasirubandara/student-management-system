@@ -2,7 +2,11 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -19,6 +23,24 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        RateLimiter::for('login', function (Request $request): array {
+            $email = $request->input('email');
+
+            $normalizedEmail = is_string($email)
+                ? Str::lower(trim($email))
+                : '';
+
+            $ip = $request->ip() ?? 'unknown';
+
+            $accountKey = hash('sha256', $normalizedEmail);
+
+            return [
+                Limit::perMinute(5)
+                    ->by('login-ip:'.$ip),
+
+                Limit::perMinutes(10, 10)
+                    ->by('login-account-ip:'.$accountKey.':'.$ip),
+            ];
+        });
     }
 }

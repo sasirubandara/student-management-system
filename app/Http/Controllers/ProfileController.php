@@ -14,7 +14,7 @@ use Illuminate\View\View;
 class ProfileController extends Controller
 {
     /**
-     * Display the authenticated user's account profile.
+- Display the authenticated user's account profile.
      */
     public function edit(Request $request): View
     {
@@ -24,7 +24,7 @@ class ProfileController extends Controller
     }
 
     /**
-     * Update the authenticated user's personal information.
+- Update the authenticated user's personal information.
      */
     public function update(
         UpdateProfileRequest $request,
@@ -32,7 +32,7 @@ class ProfileController extends Controller
     ): RedirectResponse {
         $profileService->update(
             $request->user(),
-            $request->validated()
+            $validated = $request->validated()
         );
 
         $request->user()->refresh();
@@ -46,7 +46,7 @@ class ProfileController extends Controller
     }
 
     /**
-     * Change the authenticated user's password.
+- Change the authenticated user's password.
      */
     public function updatePassword(
         UpdatePasswordRequest $request,
@@ -54,7 +54,7 @@ class ProfileController extends Controller
     ): RedirectResponse {
         $validated = $request->validated();
 
-        $profileService->updatePassword(
+        $updatedUser = $profileService->updatePassword(
             $request->user(),
             $validated['current_password'],
             $validated['password']
@@ -63,6 +63,11 @@ class ProfileController extends Controller
         $request->user()->refresh();
 
         $request->session()->regenerate(true);
+
+        $request->session()->put(
+            'auth.version',
+            $updatedUser->auth_version
+        );
 
         $request->session()->forget(
             'auth.password_confirmed_at'

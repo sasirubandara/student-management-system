@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 class SecurityHeaders
@@ -56,6 +57,11 @@ class SecurityHeaders
         $this->applyHsts($request, $response);
 
         $this->applyReportOnlyCsp($response);
+
+        $this->applySensitiveResponseCachePolicy(
+            $request,
+            $response
+        );
 
         return $response;
     }
@@ -115,5 +121,47 @@ class SecurityHeaders
             'Content-Security-Policy-Report-Only',
             trim($policy)
         );
+    }
+
+    /**
+     * Prevent HTTP caching of sensitive web application responses.
+     */
+    private function applySensitiveResponseCachePolicy(
+        Request $request,
+        Response $response
+    ): void {
+        $route = $request->route();
+
+        if (! $route instanceof Route) {
+            return;
+        }
+
+        if ($request->is('api', 'api/*')) {
+            return;
+        }
+
+        $isAuthenticationRoute = $route->named(
+            'login',
+            'login.store',
+            'logout'
+        );
+
+        $isProtectedRoute = in_array(
+            'auth',
+            $route->gatherMiddleware(),
+            true
+        );
+
+        if (! $isAuthenticationRoute && ! $isProtectedRoute) {
+            return;
+        }
+
+        $response->headers->removeCacheControlDirective('public');
+
+        $response->headers->removeCacheControlDirective('s-maxage');
+
+        $response->headers->addCacheControlDirective('private');
+
+        $response->headers->addCacheControlDirective('no-store');
     }
 }

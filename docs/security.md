@@ -6,7 +6,7 @@ The Student Management System incorporates application-level security controls t
 
 Security improvements are implemented incrementally, with automated regression testing and compatibility verification.
 
-This document describes the HTTP security header architecture, configuration options, verification procedures, and known limitations.
+This document describes the HTTP security header architecture, authentication and session lifecycle protection, login rate limiting, sensitive response caching, configuration options, verification procedures, and known limitations.
 
 ## HTTP Security Headers
 
@@ -22,7 +22,7 @@ The application uses centralized HTTP security header middleware to establish a 
 | `.env.example` | Environment-specific configuration examples |
 | `tests/Feature/SecurityHeadersTest.php` | Automated security regression coverage |
 
-The middleware applies configured headers without replacing response bodies, HTTP status codes, content types, attachment filenames, or response-specific caching directives.
+The middleware applies configured security headers without replacing response bodies, HTTP status codes, content types, or attachment filenames. Sensitive web responses receive centralized cache protection while existing restrictive response-specific caching directives are preserved.
 
 Laravel-rendered exception responses use the same security header implementation.
 
@@ -137,11 +137,11 @@ The security header implementation is designed to preserve:
 - Streamed downloads.
 - PDF, XLSX, and CSV exports.
 - Private student document downloads.
-- Existing response-specific caching directives.
+- Existing restrictive response-specific caching directives.
 
 The middleware does not introduce blanket cache-control restrictions.
 
-Sensitive response caching policies remain the responsibility of their respective application components and will receive further security review.
+Sensitive authentication and protected web application responses receive centralized `private, no-store` cache protection. Existing restrictive download directives are preserved, while unrelated public responses and REST API caching policies remain unchanged by this policy.
 
 ## Existing Application Security Controls
 
@@ -158,6 +158,189 @@ The HTTP security header implementation complements existing application mechani
 - Sensitive audit property filtering.
 
 These controls are maintained independently of the HTTP security header configuration.
+
+## Authentication and Session Security
+
+Authentication and session lifecycle protection is designed to prevent previously established authentication state from remaining valid after security-sensitive account changes.
+
+### Architecture
+
+| Component | Responsibility |
+|---|---|
+| `app/Services/SessionLifecycleService.php` | Authentication version advancement, remember-token rotation, and database session revocation |
+| `app/Listeners/BindAuthenticationVersion.php` | Authentication version initialization following web login events |
+| `app/Http/Middleware/EnsureAuthenticationVersionIsCurrent.php` | Authentication version enforcement on protected web requests |
+| `app/Services/ProfileService.php` | Transactional password updates and authentication lifecycle changes |
+| `app/Http/Controllers/ProfileController.php` | Current-session regeneration and authentication state initialization after password changes |
+| `app/Http/Controllers/UserController.php` | Administrator-controlled account deactivation and session revocation |
+| `app/Models/User.php` | Protected account authentication version |
+| `app/Providers/AppServiceProvider.php` | Named web login rate limiter |
+| `app/Http/Middleware/SecurityHeaders.php` | Sensitive web response cache protection |
+
+### Authentication Version Lifecycle
+
+Each user account has an internal `auth_version` attribute initialized to one.
+
+The authentication version:
+
+- Is stored as an integer.
+- Is excluded from ordinary mass assignment and serialized user information.
+- Advances after successful password changes and account deactivation.
+- Remains unchanged during ordinary profile updates and account reactivation.
+- Remains unchanged when a security-sensitive operation fails and its transaction is rolled back.
+
+Successful web authentication binds the account's authentication version to the session through Laravel's login event. Protected web application routes require the stored session version to match the account's current authentication version.
+
+Missing, invalid, or outdated authentication versions result in authentication invalidation and a redirect to the login page.
+
+### Password Change Protection
+
+Successful password changes:
+
+- Validate the current password.
+- Store the replacement password using Laravel's hashing mechanism.
+- Advance the account authentication version.
+- Rotate the persistent remember token.
+- Revoke existing database-backed sessions belonging to the account.
+- Regenerate the current authenticated session and bind the updated authentication version.
+- Clear previous password-confirmation state.
+- Remove the current browser's previous remember-me cookie.
+
+The current authenticated user can continue using the application after a successful password change. Failed password changes preserve existing account authentication state and session records.
+
+### Account Deactivation and Reactivation
+
+Account deactivation advances the authentication version, rotates the remember token, and revokes database-backed sessions belonging to the affected account.
+
+Reactivation does not restore revoked authentication credentials.
+
+Existing protections against unauthorized account status changes, administrator self-deactivation, and deactivation of the last active administrator remain in place.
+
+### Transactional Integrity
+
+Security-sensitive account changes are performed within database transactions. Regression tests verify rollback of account state, authentication versions, remember tokens, and session revocation when applicable operations fail.
+
+Atomic rollback of database session deletion depends on the session records and account updates participating in the same database transaction. Separate session database connections require additional operational consideration.
+
+For non-database session drivers, authentication version enforcement continues to provide protected-request validation, but direct database-backed session deletion is not performed.
+
+### Remember-Me Authentication
+
+Laravel's existing remember-me authentication mechanism remains supported. The authentication version listener initializes legitimate remembered web authentication using the account's current authentication version.
+
+Previously issued persistent credentials are invalidated following successful password changes and account deactivation; reactivation does not restore them.
+
+Ordinary profile updates and unsuccessful password changes do not revoke otherwise valid persistent authentication credentials.
+
+### Deployment Compatibility
+
+Existing authenticated sessions created before authentication version enforcement may not contain the required session attribute. These sessions require fresh authentication before accessing protected application routes.
+
+Valid remembered authentication can establish a new authenticated session when the framework's persistent credential checks succeed.
+
+The authentication version migration must be applied before the updated application begins serving requests that depend on the new attribute.
+
+This implementation does not redesign Laravel Sanctum API token issuance, expiration, or revocation.
+
+## Web Login Rate Limiting
+
+The web login submission endpoint uses a dedicated named `login` rate limiter registered in `AppServiceProvider`.
+
+| Protection layer | Limit |
+|---|---|
+| IP-wide request limit | 5 requests per minute |
+| Account-and-IP request limit | 10 requests per 10 minutes |
+
+The longer-term limiter uses a normalized email identifier and client IP address. Email normalization is restricted to rate-limiting identifiers and does not change credential validation rules.
+
+The normalized email identifier is represented using a SHA-256 digest rather than a raw email address in the limiter key. Passwords are not included in rate-limiting keys. Hashing does not make email identifiers anonymous.
+
+Rate-limited requests receive HTTP 429 responses with Laravel-generated retry information.
+
+The policy counts login submissions, including unsuccessful and successful authentication requests. It does not introduce a global account lockout mechanism.
+
+Existing password-change, API authentication, and unrelated endpoint throttling configurations remain unchanged.
+
+### Operational Considerations
+
+Production deployments must use a suitable persistent cache store and configure trusted proxies accurately.
+
+Deployments serving schools with shared public IP addresses should evaluate the rate limits against legitimate concurrent usage.
+
+The configured thresholds are initial application security policies, not universally applicable limits.
+
+## Sensitive Response Cache Protection
+
+The existing HTTP security header middleware applies centralized cache protection to named authentication routes and protected web application routes.
+
+Sensitive responses receive the following cache directives:
+
+```http
+Cache-Control: private, no-store
+```
+
+The policy:
+
+- Covers login and logout responses.
+- Covers protected application pages and applicable authentication and authorization error responses.
+- Removes contradictory public caching and shared-cache maximum-age directives.
+- Preserves existing restrictive caching directives.
+- Preserves response content, status, and download metadata.
+
+Public application responses, health checks, and REST API responses are not modified by this sensitive web response caching policy.
+
+HTTP cache restrictions do not guarantee that previously displayed information is removed from browser history, screenshots, downloaded files, or all browser navigation caches.
+
+## Session Configuration
+
+The environment template is intended to provide explicit session configuration suitable for local HTTP development.
+
+```dotenv
+SESSION_DRIVER=database
+SESSION_LIFETIME=120
+SESSION_EXPIRE_ON_CLOSE=false
+SESSION_ENCRYPT=false
+SESSION_PATH=/
+SESSION_DOMAIN=null
+SESSION_SECURE_COOKIE=false
+SESSION_HTTP_ONLY=true
+SESSION_SAME_SITE=lax
+SESSION_PARTITIONED_COOKIE=false
+```
+
+### Recommended Production Configuration
+
+Production values must be evaluated against the deployment environment.
+
+| Setting | Recommended configuration |
+|---|---|
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `APP_URL` | Verified HTTPS application URL |
+| `SESSION_DRIVER` | `database` |
+| `SESSION_LIFETIME` | Initially 120 minutes, subject to institutional policy |
+| `SESSION_ENCRYPT` | `true`, following deployment validation |
+| `SESSION_SECURE_COOKIE` | `true` |
+| `SESSION_HTTP_ONLY` | `true` |
+| `SESSION_SAME_SITE` | `lax` |
+| `SESSION_DOMAIN` | Host-only unless explicitly required otherwise |
+| `SESSION_PATH` | `/` |
+| `SESSION_PARTITIONED_COOKIE` | `false` |
+| `CACHE_STORE` | Suitable shared persistent cache store |
+
+Session storage uses JSON serialization.
+
+HTTPS-only cookies must be enabled in production after HTTPS configuration has been verified. Changing session encryption or related storage configuration may invalidate existing sessions and should be coordinated during deployment.
+
+Application encryption keys must be protected and managed securely.
+
+### Verification Limitations
+
+Automated feature tests verify application-level authentication lifecycle behavior, cookie issuance, rate limiting, and HTTP cache directives.
+
+They do not establish independent browser-process behavior, production HTTPS compatibility, concurrent MySQL session revocation guarantees, or distributed cache concurrency guarantees.
+
+These concerns require separate deployment and integration verification.
 
 ## Configuration Management
 
@@ -229,6 +412,56 @@ Manual local browser compatibility checks were also reported as completed, cover
 
 These results represent the recorded local development verification baseline.
 
+## Authentication and Session Security Regression Tests
+
+The authentication and session security implementation adds 107 automated regression cases to the previous application baseline.
+
+| Test suite | New regression cases |
+|---|---:|
+| `AuthenticationVersionTest` | 26 |
+| `AuthenticationSessionSecurityTest` | 22 |
+| `RememberMeSecurityTest` | 9 |
+| `LoginRateLimitingTest` | 13 |
+| `SensitiveResponseCachingTest` | 19 |
+| `SessionCookieSecurityTest` | 7 |
+| `WebMiddlewareConfigurationTest` | 11 |
+| **Total** | **107** |
+
+The middleware configuration test suite also retains its three previously implemented regression tests.
+
+Run the dedicated authentication and session security suites:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/AuthenticationVersionTest.php tests/Feature/AuthenticationSessionSecurityTest.php tests/Feature/RememberMeSecurityTest.php tests/Feature/LoginRateLimitingTest.php tests/Feature/SensitiveResponseCachingTest.php tests/Feature/SessionCookieSecurityTest.php tests/Feature/WebMiddlewareConfigurationTest.php
+```
+
+### Local Verification Results
+
+On December 6, 2026, authentication and session security hardening was verified locally using PHP 8.5.12.
+
+| Verification | Result |
+|---|---|
+| New automated regression cases | 107 |
+| Complete application regression suite | 1,131 passed |
+| Assertions | 4,433 |
+| Test failures | 0 |
+| Complete test execution time | 109.66 seconds |
+| Laravel Pint | 316 files passed |
+| Composer validation | Passed |
+| Composer security audit | No advisories reported |
+| Composer platform requirements | Passed |
+| Configuration caching | Passed |
+| Route caching | Passed |
+| Event caching and listener discovery | Passed |
+| Blade compilation | Passed |
+| Vite production build | Passed |
+| Authentication version migration | Applied locally |
+| Git whitespace validation | Passed |
+
+These results establish the recorded local development verification baseline for authentication and session security hardening.
+
+Dedicated CI workflows and production infrastructure compatibility require separate verification.
+
 ## Infrastructure Responsibilities and Limitations
 
 Application middleware cannot guarantee security headers on responses generated outside Laravel.
@@ -250,6 +483,6 @@ The current implementation does not establish comprehensive security certificati
 
 ## Further Security Improvements
 
-Planned security work includes continued authentication and session review, authorization regression coverage, input and file security review, REST API security, security logging and privacy improvements, automated dependency security checks, and production security configuration.
+Planned security work includes continued authentication and session monitoring, authorization regression coverage, input and file security review, REST API security, security logging and privacy improvements, automated dependency security checks, and production security configuration.
 
 Each improvement should be evaluated against the existing architecture and verified through focused regression testing.

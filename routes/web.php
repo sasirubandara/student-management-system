@@ -43,7 +43,7 @@ Route::middleware('guest')->group(function () {
         ->name('login');
 
     Route::post('/login', [AuthController::class, 'store'])
-        ->middleware('throttle:5,1')
+        ->middleware('throttle:login')
         ->name('login.store');
 
 });
@@ -54,7 +54,12 @@ Route::post('/logout', [AuthController::class, 'destroy'])
     ->name('logout');
 
 // Protected application routes
-Route::middleware(['auth', 'active', 'auth.session'])->group(function () {
+Route::middleware([
+    'auth',
+    'active',
+    'auth.version',
+    'auth.session',
+])->group(function () {
 
     // Application dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])

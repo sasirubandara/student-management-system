@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureApiUserIsActive;
+use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -23,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active' => EnsureUserIsActive::class,
             'api.active' => EnsureApiUserIsActive::class,
+            'auth.version' => EnsureAuthenticationVersionIsCurrent::class,
             'abilities' => CheckAbilities::class,
         ]);
     })
