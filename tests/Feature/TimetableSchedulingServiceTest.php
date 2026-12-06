@@ -17,9 +17,9 @@ use Illuminate\Validation\ValidationException;
 uses(RefreshDatabase::class);
 
 /**
-- Create a valid timetable fixture using existing academic models.
+ * Create a valid timetable fixture using existing academic models.
  *
-- @return array<string, mixed>
+ * @return array<string, mixed>
  */
 function timetableFixture(): array
 {
@@ -75,10 +75,10 @@ function timetableFixture(): array
 }
 
 /**
-- Build the attributes expected by the scheduling service.
+ * Build the attributes expected by the scheduling service.
  *
-- @param  array<string, mixed>  $fixture
-- @return array<string, mixed>
+ * @param  array<string, mixed>  $fixture
+ * @return array<string, mixed>
  */
 function timetableAttributes(
     array $fixture,
@@ -442,6 +442,68 @@ it('prevents staff from updating and deleting timetables', function (): void {
     expect(TimetableEntry::count())->toBe(1);
 });
 
+it('prevents inactive administrators from modifying existing timetable entries', function (
+    string $operation
+): void {
+    $fixture = timetableFixture();
+
+    $service = app(TimetableSchedulingService::class);
+
+    $entry = $service->create(
+        timetableAttributes($fixture),
+        $fixture['admin']
+    );
+
+    $fixture['admin']->update([
+        'is_active' => false,
+    ]);
+
+    $actor = $fixture['admin']->fresh();
+
+    $originalAttributes = $entry->fresh()->getRawOriginal();
+
+    $originalAuditCount = DB::table('audit_logs')->count();
+
+    $attempt = match ($operation) {
+        'update' => fn () => $service->update(
+            $entry,
+            timetableAttributes($fixture, [
+                'start_time' => '10:00',
+                'end_time' => '10:45',
+            ]),
+            $actor
+        ),
+
+        'delete' => fn () => $service->delete(
+            $entry,
+            $actor
+        ),
+    };
+
+    expect($attempt)
+        ->toThrow(AuthorizationException::class);
+
+    $persistedEntry = $entry->fresh();
+
+    expect($persistedEntry)->not->toBeNull();
+
+    $currentAttributes = $persistedEntry->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    expect(TimetableEntry::count())->toBe(1);
+
+    expect(DB::table('audit_logs')->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'update' => ['update'],
+    'delete' => ['delete'],
+]);
+
 it('allows recreating a period after deletion', function (): void {
     $fixture = timetableFixture();
 
@@ -776,3 +838,81 @@ it('prevents archiving a subject with scheduled lessons', function (): void {
 
     expect(TimetableEntry::count())->toBe(1);
 });
+
+it('revalidates persisted administrator eligibility before timetable mutations', function (
+    string $operation,
+    array $accountChanges
+): void {
+    $fixture = timetableFixture();
+
+    $service = app(TimetableSchedulingService::class);
+
+    $entry = $service->create(
+        timetableAttributes($fixture),
+        $fixture['admin']
+    );
+
+    $actor = $fixture['admin']->fresh();
+
+    User::query()
+        ->whereKey($actor->id)
+        ->update($accountChanges);
+
+    $originalAttributes = $entry->fresh()->getRawOriginal();
+
+    $originalAuditCount = DB::table('audit_logs')->count();
+
+    $attributes = timetableAttributes($fixture, [
+        'start_time' => '10:00',
+        'end_time' => '10:45',
+    ]);
+
+    $attempt = match ($operation) {
+        'create' => fn () => $service->create(
+            $attributes,
+            $actor
+        ),
+
+        'update' => fn () => $service->update(
+            $entry,
+            $attributes,
+            $actor
+        ),
+
+        'delete' => fn () => $service->delete(
+            $entry,
+            $actor
+        ),
+    };
+
+    expect($attempt)
+        ->toThrow(AuthorizationException::class);
+
+    $persistedEntry = $entry->fresh();
+
+    expect($persistedEntry)->not->toBeNull();
+
+    $currentAttributes = $persistedEntry->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    expect(TimetableEntry::count())->toBe(1);
+
+    expect(DB::table('audit_logs')->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'create' => ['create'],
+    'update' => ['update'],
+    'delete' => ['delete'],
+])->with([
+    'deactivated administrator' => [
+        ['is_active' => false],
+    ],
+    'demoted administrator' => [
+        ['role' => User::ROLE_STAFF],
+    ],
+]);

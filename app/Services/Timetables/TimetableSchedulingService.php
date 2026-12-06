@@ -10,6 +10,7 @@ use App\Models\TeachingAssignment;
 use App\Models\TimetableEntry;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Authorization\PersistedAdministrator;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,8 @@ class TimetableSchedulingService
             $attributes,
             $actor
         ): TimetableEntry {
+            $actor = PersistedAdministrator::lockAndAuthorize($actor);
+
             $validated = Validator::make($attributes, [
                 'academic_term_id' => [
                     'required',
@@ -135,6 +138,8 @@ class TimetableSchedulingService
             $attributes,
             $actor
         ): TimetableEntry {
+            $actor = PersistedAdministrator::lockAndAuthorize($actor);
+
             // Reload the entry after acquiring the shared timetable lock.
             $lockedEntry = TimetableEntry::query()
                 ->whereKey($entry->id)
@@ -247,6 +252,8 @@ class TimetableSchedulingService
             $entry,
             $actor
         ): void {
+            $actor = PersistedAdministrator::lockAndAuthorize($actor);
+
             $lockedEntry = TimetableEntry::query()
                 ->whereKey($entry->id)
                 ->lockForUpdate()

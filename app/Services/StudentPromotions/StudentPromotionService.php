@@ -9,6 +9,7 @@ use App\Models\StudentEnrollment;
 use App\Models\StudentPromotion;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Authorization\PersistedAdministrator;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,7 @@ class StudentPromotionService
     ) {}
 
     /**
-     * Promote a student while preserving the previous enrollment.
+- Promote a student while preserving the previous enrollment.
      */
     public function promote(
         StudentEnrollment $sourceEnrollment,
@@ -68,7 +69,9 @@ class StudentPromotionService
             $validated,
             $actor
         ): StudentPromotion {
-            // Lock the student first for a consistent lock order.
+            $actor = PersistedAdministrator::lockAndAuthorize($actor);
+
+            // Lock the student before other academic records.
             $student = Student::withTrashed()
                 ->whereKey($sourceEnrollment->student_id)
                 ->lockForUpdate()

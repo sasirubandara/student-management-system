@@ -12,7 +12,7 @@ class SubjectPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -20,7 +20,7 @@ class SubjectPolicy
      */
     public function view(User $user, Subject $subject): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -28,7 +28,7 @@ class SubjectPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -36,7 +36,7 @@ class SubjectPolicy
      */
     public function update(User $user, Subject $subject): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -44,6 +44,6 @@ class SubjectPolicy
      */
     public function delete(User $user, Subject $subject): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

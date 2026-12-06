@@ -12,7 +12,7 @@ class TeachingAssignmentPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -22,7 +22,7 @@ class TeachingAssignmentPolicy
         User $user,
         TeachingAssignment $teachingAssignment
     ): bool {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -30,7 +30,7 @@ class TeachingAssignmentPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -40,7 +40,7 @@ class TeachingAssignmentPolicy
         User $user,
         TeachingAssignment $teachingAssignment
     ): bool {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -50,6 +50,6 @@ class TeachingAssignmentPolicy
         User $user,
         TeachingAssignment $teachingAssignment
     ): bool {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

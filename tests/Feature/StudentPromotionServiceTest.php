@@ -433,3 +433,106 @@ it('preserves attendance and examination history after student promotion', funct
     $this->assertDatabaseCount('examination_results', 1);
     $this->assertDatabaseCount('student_promotions', 1);
 });
+
+it('preserves enrollment state when an unauthorized promotion is rejected', function (
+    string $role,
+    bool $active
+): void {
+    $actor = User::factory()->create([
+        'role' => $role,
+        'is_active' => $active,
+    ]);
+
+    $originalAttributes = $this->sourceEnrollment
+        ->fresh()
+        ->getRawOriginal();
+
+    $originalAuditCount = AuditLog::query()->count();
+
+    expect(fn () => $this->promotionService->promote(
+        $this->sourceEnrollment,
+        $this->destinationClass,
+        StudentPromotion::TYPE_ADVANCED,
+        '2027-02-10',
+        null,
+        $actor
+    ))->toThrow(AuthorizationException::class);
+
+    $persistedEnrollment = $this->sourceEnrollment->fresh();
+
+    expect($persistedEnrollment)->not->toBeNull();
+
+    $currentAttributes = $persistedEnrollment->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    expect($persistedEnrollment->status)
+        ->toBe(StudentEnrollment::STATUS_ACTIVE);
+
+    $this->assertDatabaseCount('student_enrollments', 1);
+
+    $this->assertDatabaseCount('student_promotions', 0);
+
+    expect(AuditLog::query()->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'active staff' => [User::ROLE_STAFF, true],
+    'inactive staff' => [User::ROLE_STAFF, false],
+    'inactive administrator' => [User::ROLE_ADMIN, false],
+    'unsupported role' => ['unsupported-role', true],
+]);
+
+it('revalidates persisted administrator eligibility before promoting a student', function (
+    array $accountChanges
+): void {
+    $actor = $this->admin->fresh();
+
+    User::query()
+        ->whereKey($actor->id)
+        ->update($accountChanges);
+
+    $originalEnrollment = $this->sourceEnrollment
+        ->fresh()
+        ->getRawOriginal();
+
+    $originalAuditCount = AuditLog::query()->count();
+
+    expect(fn () => $this->promotionService->promote(
+        $this->sourceEnrollment,
+        $this->destinationClass,
+        StudentPromotion::TYPE_ADVANCED,
+        '2027-02-10',
+        null,
+        $actor
+    ))->toThrow(AuthorizationException::class);
+
+    $persistedEnrollment = $this->sourceEnrollment->fresh();
+
+    expect($persistedEnrollment)->not->toBeNull();
+
+    $currentEnrollment = $persistedEnrollment->getRawOriginal();
+
+    ksort($originalEnrollment);
+    ksort($currentEnrollment);
+
+    expect($currentEnrollment)
+        ->toBe($originalEnrollment);
+
+    $this->assertDatabaseCount('student_enrollments', 1);
+
+    $this->assertDatabaseCount('student_promotions', 0);
+
+    expect(AuditLog::query()->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'deactivated administrator' => [
+        ['is_active' => false],
+    ],
+    'demoted administrator' => [
+        ['role' => User::ROLE_STAFF],
+    ],
+]);

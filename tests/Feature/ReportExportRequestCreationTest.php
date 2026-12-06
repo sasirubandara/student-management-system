@@ -172,3 +172,43 @@ it('rejects an invalid report date range', function (): void {
         ],
     ]);
 });
+
+it('denies unsupported account roles from requesting academic report exports', function (
+    string $reportType
+): void {
+    $user = User::factory()->create([
+        'role' => 'unsupported-role',
+        'is_active' => true,
+    ]);
+
+    $input = [
+        'report_type' => $reportType,
+        'format' => ReportExportRequest::FORMAT_PDF,
+    ];
+
+    if ($reportType === ReportExportRequest::REPORT_STUDENT) {
+        $student = Student::factory()->create();
+
+        $input['student_id'] = $student->id;
+    }
+
+    expect(fn () => createSecureReportRequest(
+        $user,
+        $input
+    ))->toThrow(AuthorizationException::class);
+
+    $this->assertDatabaseCount(
+        'report_export_requests',
+        0
+    );
+})->with([
+    'student report' => [
+        ReportExportRequest::REPORT_STUDENT,
+    ],
+    'attendance report' => [
+        ReportExportRequest::REPORT_ATTENDANCE,
+    ],
+    'examination report' => [
+        ReportExportRequest::REPORT_EXAMINATION,
+    ],
+]);

@@ -446,3 +446,81 @@ it('prevents deleting another students document', function () {
     Storage::disk('student_documents')
         ->assertExists($document->file_path);
 });
+
+it('does not expose archived student documents through ordinary document routes', function (
+    string $role
+): void {
+    $user = makeStudentDocumentTestUser($role);
+
+    $student = Student::factory()->create();
+
+    $document = createStudentDocumentTestRecord(
+        $student,
+        $user
+    );
+
+    $student->delete();
+
+    $this->actingAs($user)
+        ->get(route('students.documents.index', $student))
+        ->assertNotFound();
+
+    $this->get(route('students.documents.download', [
+        $student,
+        $document,
+    ]))->assertNotFound();
+
+    $this->assertDatabaseHas('student_documents', [
+        'id' => $document->id,
+        'student_id' => $student->id,
+    ]);
+
+    Storage::disk('student_documents')
+        ->assertExists($document->file_path);
+})->with([
+    'administrator' => ['admin'],
+    'staff' => ['staff'],
+]);
+
+it('does not allow document deletion through an archived student route', function (): void {
+    $administrator = makeStudentDocumentTestUser(
+        User::ROLE_ADMIN
+    );
+
+    $student = Student::factory()->create();
+
+    $document = createStudentDocumentTestRecord(
+        $student,
+        $administrator
+    );
+
+    $student->delete();
+
+    $originalAttributes = $document->fresh()->getRawOriginal();
+
+    $this->actingAs($administrator)
+        ->delete(route('students.documents.destroy', [
+            $student,
+            $document,
+        ]))->assertNotFound();
+
+    $persistedDocument = $document->fresh();
+
+    expect($persistedDocument)->not->toBeNull();
+
+    $currentAttributes = $persistedDocument->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    Storage::disk('student_documents')
+        ->assertExists($document->file_path);
+
+    $this->assertDatabaseMissing('audit_logs', [
+        'event' => 'student.document_deleted',
+        'auditable_id' => $document->id,
+    ]);
+});

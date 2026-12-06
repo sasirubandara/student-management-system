@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,7 +32,13 @@ class AuthController extends Controller
         ]);
 
         if (Auth::attempt(
-            array_merge($credentials, ['is_active' => true]),
+            array_merge($credentials, [
+                'is_active' => true,
+                'role' => [
+                    User::ROLE_ADMIN,
+                    User::ROLE_STAFF,
+                ],
+            ]),
             $request->boolean('remember')
         )) {
             // Regenerate the session to prevent session fixation.

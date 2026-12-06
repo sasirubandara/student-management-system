@@ -12,7 +12,7 @@ class StudentEnrollmentPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -20,7 +20,7 @@ class StudentEnrollmentPolicy
      */
     public function view(User $user, StudentEnrollment $studentEnrollment): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -28,7 +28,7 @@ class StudentEnrollmentPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -36,6 +36,6 @@ class StudentEnrollmentPolicy
      */
     public function update(User $user, StudentEnrollment $studentEnrollment): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

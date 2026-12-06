@@ -57,6 +57,7 @@ Route::post('/logout', [AuthController::class, 'destroy'])
 Route::middleware([
     'auth',
     'active',
+    'supported.role',
     'auth.version',
     'auth.session',
 ])->group(function () {
