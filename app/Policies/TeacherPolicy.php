@@ -12,7 +12,7 @@ class TeacherPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -20,7 +20,7 @@ class TeacherPolicy
      */
     public function view(User $user, Teacher $teacher): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -28,7 +28,7 @@ class TeacherPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -36,7 +36,7 @@ class TeacherPolicy
      */
     public function update(User $user, Teacher $teacher): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -44,7 +44,7 @@ class TeacherPolicy
      */
     public function delete(User $user, Teacher $teacher): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -52,7 +52,7 @@ class TeacherPolicy
      */
     public function restore(User $user, Teacher $teacher): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -60,6 +60,6 @@ class TeacherPolicy
      */
     public function viewArchived(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

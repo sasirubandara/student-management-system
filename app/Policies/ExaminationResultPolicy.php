@@ -12,7 +12,7 @@ class ExaminationResultPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -22,7 +22,7 @@ class ExaminationResultPolicy
         User $user,
         ExaminationResult $examinationResult
     ): bool {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -30,7 +30,7 @@ class ExaminationResultPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -40,7 +40,7 @@ class ExaminationResultPolicy
         User $user,
         ExaminationResult $examinationResult
     ): bool {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -50,6 +50,6 @@ class ExaminationResultPolicy
         User $user,
         ExaminationResult $examinationResult
     ): bool {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

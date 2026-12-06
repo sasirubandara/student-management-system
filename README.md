@@ -122,7 +122,7 @@ The `student_promotions` table links each student to one source enrollment and o
 
 **Enrollment and transaction integrity**
 
-Promotion writes lock the student row, reload and lock the source enrollment, validate business rules, mark the source Completed, create the destination Active, and record the promotion and audit event inside one transaction. Supported manual enrollment writes use the same student-level locking point to reduce conflicting Active enrollments. Ordinary enrollment editing cannot change promotion-linked enrollment dates or change an already-promoted source from Completed to another status; notes remain editable.
+Promotion writes revalidate and lock the administrator account, lock the student row, reload and lock the source enrollment, validate business rules, mark the source Completed, create the destination Active, and record the promotion and audit event inside one transaction. Supported manual enrollment writes use the same student-level locking point to reduce conflicting Active enrollments. Ordinary enrollment editing cannot change promotion-linked enrollment dates or change an already-promoted source from Completed to another status; notes remain editable.
 
 Concurrent MySQL tests on a **separate local InnoDB database** exercised two competing promotions and a promotion competing with manual enrollment creation. In the observed runs, only one promotion succeeded, the competing operation was rejected, and the final enrollment and audit counts were consistent. These checks supplement the automated SQLite feature suite; they do not prove exhaustive concurrency safety, and other writers that bypass the locking protocol could violate the application-level one-Active-enrollment rule.
 
@@ -280,7 +280,7 @@ The timetable module organizes weekly lessons by **academic term**, teaching ass
 
 **Transactions, storage, and audit history**
 
-The `timetable_entries` table references academic terms and teaching assignments and records the weekday, time period, and creating user. A dedicated `timetable_locks` table provides a singleton row for serialization of participating timetable writes. Scheduling operations use a database transaction and a shared row lock to check conflicts and apply changes atomically. Related academic-calendar writes use a consistent lock ordering when both calendar and timetable records are involved.
+The `timetable_entries` table references academic terms and teaching assignments and records the weekday, time period, and creating user. A dedicated `timetable_locks` table provides a singleton row for serialization of participating timetable writes. Scheduling operations use a database transaction and a shared row lock to check conflicts and apply changes atomically. Timetable mutations also revalidate and lock the persisted administrator account within that transaction. Related academic-calendar writes use a consistent lock ordering when both calendar and timetable records are involved.
 
 Successful timetable changes are recorded as `timetable.entry.created`, `timetable.entry.updated`, and `timetable.entry.deleted` audit events. Audits participate in the write transaction, so rolled-back changes do not leave successful-change audit events.
 
@@ -528,7 +528,7 @@ The application provides database-backed notifications to keep active users info
 
 **Security and reliability**
 
-Notification routes require authentication and an active account. Users can view and update only notifications belonging to their own account. Student document downloads remain protected by student authorization and private file storage. Notification records are created within the relevant activity's database transaction; document upload processing also attempts to clean up the stored file if the database operation fails.
+Notification routes require authentication, an active account, and a supported role. Users can view and update only notifications belonging to their own account. Student document downloads remain protected by student authorization and private file storage. Notification records are created within the relevant activity's database transaction; document upload processing also attempts to clean up the stored file if the database operation fails.
 
 The notifications table is created by the standard `php artisan migrate` command in the installation instructions. No separate notification service or queue worker is required for the current synchronous database delivery.
 
@@ -674,7 +674,7 @@ Administrators can:
 
 ### Account Security
 
-- Inactive users cannot log in.
+- Inactive users and accounts with unsupported roles cannot log in using web credentials.
 - Existing sessions are terminated when an inactive user makes another protected request.
 - Staff members cannot access administrator-only user management features.
 - Administrators cannot deactivate their own accounts.
@@ -713,7 +713,23 @@ The implementation preserves existing role-based authorization, active-account e
 
 See [Application Security Documentation](docs/security.md) for authentication lifecycle architecture, deployment considerations, configuration requirements, and verified implementation limitations.
 
+### Authorization Security Hardening
+
+- Enforce active-account eligibility across all 17 application policies while preserving Administrator and Staff permissions.
+- Restrict credential-based web login and protected application routes to supported account roles, retaining logout availability.
+- Verify all 79 policy methods and Laravel Gate integration through automated regression tests.
+- Verify notification and report export ownership isolation, archived student document restrictions, and nested academic relationships.
+- Verify preservation of records and successful-operation audit counts following selected rejected mutations.
+- Revalidate persisted administrator permissions inside student promotion and timetable mutation transactions using account row locks.
+- Reject these sensitive service operations when a previously loaded administrator account has been deactivated or demoted.
+
+Authorization hardening adds 658 automated regression cases, bringing the reported local application suite to **1,789 passing tests**. No new migrations or application dependencies are required. The existing role hierarchy and authentication lifecycle protections are retained.
+
+See [Application Security Documentation](docs/security.md) for architecture, regression coverage, and transaction and verification limitations.
+
 ## Role Permissions
+
+The following permissions apply to active accounts with supported roles and remain subject to resource ownership, record status, and business rules.
 
 | Feature | Administrator | Staff |
 |---|:---:|:---:|
@@ -764,8 +780,8 @@ See [Application Security Documentation](docs/security.md) for authentication li
 | Assign subjects to classes | Yes | No |
 | Remove subject assignments | Yes | No |
 | View teaching assignments | Yes | Yes |
-| Create teaching assignments | Yes | Yes |
-| Update teaching assignments | Yes | Yes |
+| Create teaching assignments | Yes | No |
+| Update teaching assignments | Yes | No |
 | Remove teaching assignments | Yes | No |
 | View timetable entries and class/teacher weekly timetables | Yes | Yes |
 | Create timetable entries | Yes | No |
@@ -1248,6 +1264,18 @@ On **December 6, 2026**, the complete local Pest regression suite passed **1,131
 
 See [Application Security Documentation](docs/security.md) for the implementation architecture and verification limitations.
 
+### Authorization Security Regression Tests
+
+Run the six dedicated authorization regression suites:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/PolicyAccountEligibilityTest.php tests/Feature/PolicyActionAuthorizationTest.php tests/Feature/GateAuthorizationIntegrationTest.php tests/Feature/PersistedAdministratorTest.php tests/Unit/PersistedAdministratorTransactionTest.php tests/Feature/WebAccountEligibilityTest.php
+```
+
+These suites contain 628 cases. Another 30 cases extend existing resource and service regression suites, for a total of 658 additional cases. They cover policy eligibility, policy actions, Gate integration, ownership, academic relationship integrity, transactional administrator revalidation, and web role eligibility.
+
+On **December 6, 2026**, the complete local suite was reported passing **1,789 tests**, with zero failures. See [Application Security Documentation](docs/security.md) for the verification scope and limitations.
+
 ### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
@@ -1380,7 +1408,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Continue application security improvements following authentication and session hardening, including authorization regression coverage, input and file security, API security, security logging, automated dependency auditing, and production security configuration.
+- Continue application security improvements following authorization hardening, including input and file security, API security, security logging and privacy, automated dependency auditing, and production security configuration. Extend authentication and authorization regression coverage where needed.
 - Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
 - Deployment preparation.
@@ -1561,6 +1589,10 @@ On **December 6, 2026**, the complete local Pest regression suite passed **1,131
 Configuration, route, event, and Blade caching were verified successfully. The authentication version migration was also applied to the local development database.
 
 These results establish the local verification baseline for authentication and session security hardening. Production infrastructure compatibility and dedicated CI workflow results require separate verification.
+
+Authorization security hardening strengthens account eligibility, policy enforcement, resource ownership regression coverage, and persisted administrator authorization for selected academic mutations.
+
+On **December 6, 2026**, the complete local Pest regression suite was reported passing **1,789 tests**, including 658 additional authorization regression cases, with zero failures. Final quality checks and dedicated CI compatibility verification remain separate from this local result. SQLite regression results do not establish exhaustive MySQL concurrency safety or production security certification.
 
 These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 

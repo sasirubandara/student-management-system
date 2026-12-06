@@ -481,3 +481,107 @@ it('displays notification timestamps using application preferences', function ()
 
     $settings->clearCache();
 });
+
+it('does not allow administrators to view another users private notifications', function (): void {
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $administrator->notify(new SystemActivityNotification(
+        event: 'student.created',
+        title: 'Administrator notification',
+        message: 'Notification belonging to the administrator.',
+    ));
+
+    $staff->notify(new SystemActivityNotification(
+        event: 'student.created',
+        title: 'Private staff notification',
+        message: 'Notification belonging only to the staff user.',
+    ));
+
+    $this->actingAs($administrator)
+        ->get(route('notifications.index'))
+        ->assertOk()
+        ->assertSee('Administrator notification')
+        ->assertDontSee('Private staff notification')
+        ->assertViewHas('unreadCount', 1);
+});
+
+it('does not allow administrators to modify another users notification', function (): void {
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $staff->notify(new SystemActivityNotification(
+        event: 'student.created',
+        title: 'Private staff notification',
+        message: 'Notification belonging only to the staff user.',
+    ));
+
+    $notification = $staff->notifications()->firstOrFail();
+
+    $originalAttributes = $notification->getRawOriginal();
+
+    $this->actingAs($administrator)
+        ->patch(route('notifications.read', $notification->getKey()))
+        ->assertNotFound();
+
+    expect($notification->fresh()->read_at)
+        ->toBeNull();
+
+    expect($notification->fresh()->getRawOriginal())
+        ->toBe($originalAttributes);
+});
+
+it('limits administrator bulk notification updates to their own notifications', function (): void {
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $administrator->notify(new SystemActivityNotification(
+        event: 'student.created',
+        title: 'Administrator notification',
+        message: 'Administrator notification content.',
+    ));
+
+    $staff->notify(new SystemActivityNotification(
+        event: 'student.created',
+        title: 'Staff notification',
+        message: 'Staff notification content.',
+    ));
+
+    $staffNotification = $staff->notifications()->firstOrFail();
+
+    $originalAttributes = $staffNotification->getRawOriginal();
+
+    $this->actingAs($administrator)
+        ->patch(route('notifications.read-all'))
+        ->assertRedirect(route('notifications.index'));
+
+    expect($administrator->unreadNotifications()->count())
+        ->toBe(0);
+
+    expect($staff->unreadNotifications()->count())
+        ->toBe(1);
+
+    expect($staffNotification->fresh()->getRawOriginal())
+        ->toBe($originalAttributes);
+});

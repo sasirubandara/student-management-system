@@ -12,7 +12,7 @@ class StudentPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -20,7 +20,7 @@ class StudentPolicy
      */
     public function view(User $user, Student $student): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -28,7 +28,7 @@ class StudentPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -36,7 +36,7 @@ class StudentPolicy
      */
     public function update(User $user, Student $student): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -44,7 +44,7 @@ class StudentPolicy
      */
     public function delete(User $user, Student $student): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -52,7 +52,7 @@ class StudentPolicy
      */
     public function restore(User $user, Student $student): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 
     /**
@@ -60,6 +60,6 @@ class StudentPolicy
      */
     public function viewArchived(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

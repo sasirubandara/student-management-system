@@ -1139,3 +1139,89 @@ it('preserves attendance filters during pagination', function (): void {
                 && str_contains($url, 'subject_id='.$context['subject']->id);
         });
 });
+
+it('rejects mixed attendance batches without modifying existing records', function (
+    string $actorRole
+): void {
+    $context = makeAttendanceManagementContext();
+
+    $session = makeAttendanceManagementSession($context);
+
+    $otherClass = AcademicClass::factory()->create();
+
+    $unrelated = makeAttendanceManagementEnrollment($otherClass);
+
+    $valid = makeAttendanceManagementEnrollment(
+        $context['academicClass']
+    );
+
+    $existingAttendance = StudentAttendance::factory()
+        ->forSession($session)
+        ->forEnrollment($context['enrollment'])
+        ->create([
+            'status' => StudentAttendance::STATUS_PRESENT,
+            'remarks' => 'Original attendance remarks.',
+        ]);
+
+    $originalAttributes = $existingAttendance
+        ->fresh()
+        ->getRawOriginal();
+
+    $originalAuditCount = AuditLog::query()->count();
+
+    $this->actingAs($context[$actorRole])
+        ->put(
+            route(
+                'attendance-sessions.student-attendances.save',
+                $session
+            ),
+            [
+                'attendances' => [
+                    [
+                        'student_enrollment_id' => $context['enrollment']->id,
+                        'status' => StudentAttendance::STATUS_ABSENT,
+                        'remarks' => 'Attempted modification.',
+                    ],
+                    [
+                        'student_enrollment_id' => $valid['enrollment']->id,
+                        'status' => StudentAttendance::STATUS_PRESENT,
+                    ],
+                    [
+                        'student_enrollment_id' => $unrelated['enrollment']->id,
+                        'status' => StudentAttendance::STATUS_PRESENT,
+                    ],
+                ],
+            ]
+        )
+        ->assertSessionHasErrors('attendances');
+
+    $persistedAttendance = $existingAttendance->fresh();
+
+    expect($persistedAttendance)->not->toBeNull();
+
+    $currentAttributes = $persistedAttendance->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    $this->assertDatabaseCount('student_attendances', 1);
+
+    $this->assertDatabaseMissing('student_attendances', [
+        'attendance_session_id' => $session->id,
+        'student_enrollment_id' => $valid['enrollment']->id,
+    ]);
+
+    $this->assertDatabaseMissing('student_attendances', [
+        'attendance_session_id' => $session->id,
+        'student_enrollment_id' => $unrelated['enrollment']->id,
+    ]);
+
+    expect(AuditLog::query()->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'administrator' => ['admin'],
+    'staff' => ['staff'],
+]);

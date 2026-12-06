@@ -247,3 +247,70 @@ it('rechecks archived student permissions at download time', function (): void {
         ->getJson(route('reports.exports.show', $export->uuid))
         ->assertForbidden();
 });
+
+it('does not reveal another users completed export to an administrator', function (): void {
+    Storage::fake('local');
+
+    $owner = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $export = completeDownloadTestExport(
+        makeDownloadTestExport($owner)
+    );
+
+    $originalAttributes = $export->getRawOriginal();
+
+    $this->actingAs($administrator)
+        ->getJson(route('reports.exports.show', $export->uuid))
+        ->assertNotFound();
+
+    $this->get(route('reports.exports.download', $export->uuid))
+        ->assertNotFound();
+
+    expect($export->fresh()->getRawOriginal())
+        ->toBe($originalAttributes);
+
+    Storage::disk('local')
+        ->assertExists($export->storage_path);
+
+    $this->assertDatabaseMissing('audit_logs', [
+        'event' => 'reports.export.downloaded',
+        'user_id' => $administrator->id,
+        'auditable_id' => $export->id,
+    ]);
+});
+
+it('allows an administrator to download their own completed export', function (): void {
+    Storage::fake('local');
+
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $export = completeDownloadTestExport(
+        makeDownloadTestExport($administrator)
+    );
+
+    $this->actingAs($administrator)
+        ->getJson(route('reports.exports.show', $export->uuid))
+        ->assertOk()
+        ->assertJsonPath('data.uuid', $export->uuid);
+
+    $this->get(route('reports.exports.download', $export->uuid))
+        ->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf');
+
+    $this->assertDatabaseHas('audit_logs', [
+        'event' => 'reports.export.downloaded',
+        'user_id' => $administrator->id,
+        'auditable_id' => $export->id,
+    ]);
+});

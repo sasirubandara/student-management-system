@@ -1699,3 +1699,91 @@ it('displays examination scheduling details', function (): void {
         ->assertSee('09:00')
         ->assertSee('11:00');
 });
+
+it('rejects mixed examination result batches without modifying existing results', function (
+    string $actorRole
+): void {
+    $context = makeExaminationManagementContext();
+
+    $examination = makeExaminationManagementExamination(
+        $context
+    );
+
+    $otherClass = AcademicClass::factory()->create();
+
+    $unrelated = makeExaminationManagementEnrollment(
+        $otherClass
+    );
+
+    $valid = makeExaminationManagementEnrollment(
+        $context['academicClass']
+    );
+
+    $existingResult = makeExaminationManagementResult(
+        $examination,
+        $context['enrollment'],
+        [
+            'marks_obtained' => '75.00',
+            'remarks' => 'Original examination remarks.',
+        ]
+    );
+
+    $originalAttributes = $existingResult
+        ->fresh()
+        ->getRawOriginal();
+
+    $originalAuditCount = AuditLog::query()->count();
+
+    $this->actingAs($context[$actorRole])
+        ->put(
+            route('examinations.results.save', $examination),
+            [
+                'results' => [
+                    [
+                        'student_enrollment_id' => $context['enrollment']->id,
+                        'marks_obtained' => 95,
+                        'remarks' => 'Attempted modification.',
+                    ],
+                    [
+                        'student_enrollment_id' => $valid['enrollment']->id,
+                        'marks_obtained' => 80,
+                    ],
+                    [
+                        'student_enrollment_id' => $unrelated['enrollment']->id,
+                        'marks_obtained' => 85,
+                    ],
+                ],
+            ]
+        )
+        ->assertSessionHasErrors('results');
+
+    $persistedResult = $existingResult->fresh();
+
+    expect($persistedResult)->not->toBeNull();
+
+    $currentAttributes = $persistedResult->getRawOriginal();
+
+    ksort($originalAttributes);
+    ksort($currentAttributes);
+
+    expect($currentAttributes)
+        ->toBe($originalAttributes);
+
+    $this->assertDatabaseCount('examination_results', 1);
+
+    $this->assertDatabaseMissing('examination_results', [
+        'examination_id' => $examination->id,
+        'student_enrollment_id' => $valid['enrollment']->id,
+    ]);
+
+    $this->assertDatabaseMissing('examination_results', [
+        'examination_id' => $examination->id,
+        'student_enrollment_id' => $unrelated['enrollment']->id,
+    ]);
+
+    expect(AuditLog::query()->count())
+        ->toBe($originalAuditCount);
+})->with([
+    'administrator' => ['admin'],
+    'staff' => ['staff'],
+]);

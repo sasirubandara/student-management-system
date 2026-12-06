@@ -424,3 +424,55 @@ it('excludes inactive and already assigned subjects from the available subjects'
                 && ! in_array($inactiveSubject->id, $availableIds);
         });
 });
+
+it('preserves existing class subject relationships after rejecting an unrelated removal', function (): void {
+    $administrator = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $firstClass = AcademicClass::factory()->create();
+
+    $secondClass = AcademicClass::factory()->create();
+
+    $firstSubject = Subject::factory()->create([
+        'status' => Subject::STATUS_ACTIVE,
+    ]);
+
+    $secondSubject = Subject::factory()->create([
+        'status' => Subject::STATUS_ACTIVE,
+    ]);
+
+    $firstClass->subjects()->attach($firstSubject->id);
+
+    $secondClass->subjects()->attach($secondSubject->id);
+
+    $originalAuditCount = AuditLog::query()->count();
+
+    $this->actingAs($administrator)
+        ->delete(route('academic-classes.subjects.destroy', [
+            $firstClass,
+            $secondSubject,
+        ]))
+        ->assertNotFound();
+
+    $this->assertDatabaseHas('academic_class_subject', [
+        'academic_class_id' => $firstClass->id,
+        'subject_id' => $firstSubject->id,
+    ]);
+
+    $this->assertDatabaseHas('academic_class_subject', [
+        'academic_class_id' => $secondClass->id,
+        'subject_id' => $secondSubject->id,
+    ]);
+
+    $this->assertDatabaseMissing('academic_class_subject', [
+        'academic_class_id' => $firstClass->id,
+        'subject_id' => $secondSubject->id,
+    ]);
+
+    $this->assertDatabaseCount('academic_class_subject', 2);
+
+    expect(AuditLog::query()->count())
+        ->toBe($originalAuditCount);
+});

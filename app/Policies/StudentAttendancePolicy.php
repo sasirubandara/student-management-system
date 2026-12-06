@@ -12,7 +12,7 @@ class StudentAttendancePolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -20,7 +20,7 @@ class StudentAttendancePolicy
      */
     public function view(User $user, StudentAttendance $studentAttendance): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -28,7 +28,7 @@ class StudentAttendancePolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -36,7 +36,7 @@ class StudentAttendancePolicy
      */
     public function update(User $user, StudentAttendance $studentAttendance): bool
     {
-        return $user->isAdmin() || $user->isStaff();
+        return $user->isActive() && ($user->isAdmin() || $user->isStaff());
     }
 
     /**
@@ -44,6 +44,6 @@ class StudentAttendancePolicy
      */
     public function delete(User $user, StudentAttendance $studentAttendance): bool
     {
-        return $user->isAdmin();
+        return $user->isActive() && $user->isAdmin();
     }
 }

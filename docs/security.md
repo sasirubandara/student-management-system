@@ -6,7 +6,7 @@ The Student Management System incorporates application-level security controls t
 
 Security improvements are implemented incrementally, with automated regression testing and compatibility verification.
 
-This document describes the HTTP security header architecture, authentication and session lifecycle protection, login rate limiting, sensitive response caching, configuration options, verification procedures, and known limitations.
+This document describes the HTTP security header architecture, authentication and session lifecycle protection, login rate limiting, sensitive response caching, authorization and resource access control, configuration options, verification procedures, and known limitations.
 
 ## HTTP Security Headers
 
@@ -462,6 +462,124 @@ These results establish the recorded local development verification baseline for
 
 Dedicated CI workflows and production infrastructure compatibility require separate verification.
 
+## Authorization and Resource Access Control
+
+The application uses layered authorization to enforce account eligibility, role-specific permissions, resource ownership, academic relationships, and selected transactional authorization requirements.
+
+### Authorization Architecture
+
+| Component | Responsibility |
+|---|---|
+| `app/Http/Controllers/AuthController.php` | Restrict credential-based web login to active administrators and staff |
+| `app/Http/Middleware/EnsureUserIsActive.php` | Reject inactive accounts and invalidate their authenticated sessions |
+| `app/Http/Middleware/EnsureUserHasSupportedRole.php` | Restrict protected web routes to supported account roles |
+| `app/Policies/` | Define resource-specific authorization decisions |
+| Laravel Gates | Enforce policy decisions in controllers and participating services |
+| `app/Services/Authorization/PersistedAdministrator.php` | Revalidate and lock persisted administrator accounts within transactions |
+| `app/Services/StudentPromotions/StudentPromotionService.php` | Enforce persisted administrator eligibility for student promotion |
+| `app/Services/Timetables/TimetableSchedulingService.php` | Enforce persisted administrator eligibility for timetable mutations |
+| `app/Services/Reports/ReportExportAccess.php` | Enforce report export ownership and current resource permissions |
+
+### Account Eligibility
+
+The application supports two account roles: Administrator and Staff.
+
+| Account role | Account status | Protected application access |
+|---|---|---|
+| Administrator | Active | Allowed, subject to resource permissions |
+| Staff | Active | Allowed, subject to resource permissions |
+| Administrator or Staff | Inactive | Denied |
+| Unsupported role | Active or inactive | Denied |
+
+New credential-based web login requires an active account with a supported role. Rejected login attempts use the existing generic authentication error and do not create a successful login session or success audit event.
+
+The `supported.role` middleware restricts protected web routes. Active authenticated accounts with unsupported roles receive HTTP 403, including when accessing personal pages. The logout route remains outside this role check so that these users can terminate their sessions. Existing inactive-account handling, authentication version checks, session integrity protection, and login throttling are retained.
+
+Previously issued remember-me credentials remain subject to Laravel's persistent authentication checks and protected-route middleware. Role eligibility does not independently revoke every existing session or token.
+
+### Policy-Level Authorization
+
+All 17 application policies enforce active-account eligibility alongside their existing role-specific permissions. The implementation preserves the Administrator and Staff permission model without introducing a new role hierarchy.
+
+Automated tests cover all 79 policy methods, including resource listing, individual access, creation, modification, deletion, archive and restoration permissions, administrative account management, settings, and promotion permissions. Gate integration tests verify policy discovery, guest denial, undefined abilities, and explicit actor authorization.
+
+Account eligibility checks complement, rather than replace, resource-specific authorization.
+
+### Resource Ownership and Relationship Integrity
+
+The regression suite verifies existing resource boundaries and rejection integrity:
+
+- Notifications and private report export requests remain scoped to their owners, including administrator accounts.
+- Report export access rechecks current resource permissions.
+- Student document access is scoped to the associated student; archived student document routes reject access and deletion while preserving stored files and metadata.
+- Attendance and examination result submissions reject enrollments outside the relevant academic class, including mixed valid and invalid batches.
+- Class-subject removal rejects unrelated relationships without modifying valid associations.
+- Selected rejected mutations preserve database state and do not produce successful-operation audit events.
+
+Administrative privileges do not automatically grant access to another user's notifications or private report export requests.
+
+### Persisted Administrator Authorization
+
+Student promotion and timetable creation, update, and deletion revalidate administrator eligibility within their existing database transactions.
+
+The `PersistedAdministrator` component requires an active transaction, rejects unsaved or missing accounts, reloads the account using a row lock, requires the persisted account to remain active and administrative, and returns the revalidated actor for subsequent operation and audit attribution.
+
+Initial service-level authorization remains in place. Timetable operations acquire the shared timetable lock before the administrator row lock. Promotion operations acquire the administrator row lock before the academic record locks, preserving the relative order of the existing academic locks.
+
+Regression tests verify that outdated administrator models cannot authorize these selected operations after persisted deactivation or demotion. Rejected operations preserve academic records and successful-operation audit counts.
+
+### Authorization Regression Coverage
+
+| Regression category | Additional cases |
+|---|---:|
+| Policy account eligibility | 85 |
+| Policy action authorization | 372 |
+| Laravel Gate integration | 143 |
+| Resource ownership and archived resource access | 8 |
+| Academic relationship integrity | 5 |
+| Service authorization and rejection integrity | 9 |
+| Persisted administrator service integration | 8 |
+| Persisted administrator component | 12 |
+| Transaction-required authorization guard | 1 |
+| Web account eligibility | 15 |
+| **Total** | **658** |
+
+Run the six dedicated authorization regression suites (628 cases):
+
+```bash
+php -d memory_limit=512M vendor/bin/pest tests/Feature/PolicyAccountEligibilityTest.php tests/Feature/PolicyActionAuthorizationTest.php tests/Feature/GateAuthorizationIntegrationTest.php tests/Feature/PersistedAdministratorTest.php tests/Unit/PersistedAdministratorTransactionTest.php tests/Feature/WebAccountEligibilityTest.php
+```
+
+The remaining 30 new cases extend existing resource and service regression suites. Run the complete suite to include these cases:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest
+```
+
+### Local Verification Results
+
+On December 6, 2026, the complete local application regression suite was reported passing following authorization hardening and report export regression recovery.
+
+| Verification | Result |
+|---|---|
+| Previous application regression baseline | 1,131 tests |
+| Additional authorization regression cases | 658 |
+| Complete application regression suite | 1,789 passed |
+| Test failures | 0 |
+| Automated test count increase | 58.18% |
+| New database migrations | None |
+| New application dependencies | None |
+
+The test count increase measures regression suite growth, not source code coverage. Final quality checks and CI verification for this feature are separate from this reported local test result.
+
+### Authorization Limitations
+
+Persisted administrator revalidation applies to selected academic services, not every application operation. The row-locking guarantee depends on the account and academic mutations sharing the same database connection and transaction.
+
+SQLite feature tests verify authorization decisions and rejected-operation integrity but do not independently establish MySQL row-lock contention behavior. Existing MySQL scheduling integration scenarios provide complementary concurrency coverage; they do not establish concurrent administrator permission revocation safety, exhaustive lock-order compatibility, or application-wide deadlock freedom. Integration verification of this feature remains pending.
+
+These application safeguards do not constitute comprehensive security certification. Input validation, file security, API token lifecycle, privacy, and production infrastructure remain separate areas of review.
+
 ## Infrastructure Responsibilities and Limitations
 
 Application middleware cannot guarantee security headers on responses generated outside Laravel.
@@ -483,6 +601,6 @@ The current implementation does not establish comprehensive security certificati
 
 ## Further Security Improvements
 
-Planned security work includes continued authentication and session monitoring, authorization regression coverage, input and file security review, REST API security, security logging and privacy improvements, automated dependency security checks, and production security configuration.
+Planned security work includes input validation and file security hardening, REST API security and token lifecycle review, security logging and privacy improvements, automated dependency security checks, and production security configuration. Continued authentication and authorization regression coverage, browser verification, and additional database concurrency testing remain important.
 
 Each improvement should be evaluated against the existing architecture and verified through focused regression testing.
