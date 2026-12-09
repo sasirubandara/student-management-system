@@ -25,7 +25,11 @@ class SubjectController extends Controller
     {
         Gate::authorize('viewAny', Subject::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $subjects = Subject::query()
             ->when($search !== '', function (Builder $query) use ($search): void {

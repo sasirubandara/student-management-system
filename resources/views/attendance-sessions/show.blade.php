@@ -260,12 +260,12 @@
                                         @php
                                             $existingAttendance = $attendanceByEnrollment->get($enrollment->id);
 
-                                            $selectedStatus = old(
+                                            $selectedStatus = \App\Support\FormInput::scalar(
                                                 "attendances.{$index}.status",
                                                 $existingAttendance?->status ?? 'present'
                                             );
 
-                                            $selectedRemarks = old(
+                                            $selectedRemarks = \App\Support\FormInput::scalar(
                                                 "attendances.{$index}.remarks",
                                                 $existingAttendance?->remarks ?? ''
                                             );

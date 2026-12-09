@@ -66,7 +66,7 @@
                         @foreach ($teachingAssignments as $assignment)
                             <option
                                 value="{{ $assignment->id }}"
-                                @selected(old('teaching_assignment_id') == $assignment->id)
+                                @selected(\App\Support\FormInput::scalar('teaching_assignment_id') == $assignment->id)
                             >
                                 {{ $assignment->teacher->teacher_number }}
                                 -
@@ -89,7 +89,7 @@
                         type="text"
                         id="title"
                         name="title"
-                        value="{{ old('title') }}"
+                        value="{{ \App\Support\FormInput::scalar('title') }}"
                         maxlength="150"
                         required
                     >
@@ -104,7 +104,7 @@
                         @foreach (\App\Models\Examination::EXAM_TYPES as $type)
                             <option
                                 value="{{ $type }}"
-                                @selected(old('exam_type') === $type)
+                                @selected(\App\Support\FormInput::scalar('exam_type') === $type)
                             >
                                 {{ ucwords(str_replace('_', ' ', $type)) }}
                             </option>
@@ -119,7 +119,7 @@
                         type="date"
                         id="exam_date"
                         name="exam_date"
-                        value="{{ old('exam_date') }}"
+                        value="{{ \App\Support\FormInput::scalar('exam_date') }}"
                         required
                     >
                 </div>
@@ -138,7 +138,7 @@
                         @foreach ($academicTerms as $term)
                             <option
                                 value="{{ $term->id }}"
-                                @selected(old('academic_term_id') == $term->id)
+                                @selected(\App\Support\FormInput::scalar('academic_term_id') == $term->id)
                             >
                                 {{ $term->academicYear->name }}
                                 —
@@ -165,7 +165,7 @@
                         type="time"
                         id="start_time"
                         name="start_time"
-                        value="{{ old('start_time') }}"
+                        value="{{ \App\Support\FormInput::scalar('start_time') }}"
                         step="60"
                     >
                 </div>
@@ -179,7 +179,7 @@
                         type="time"
                         id="end_time"
                         name="end_time"
-                        value="{{ old('end_time') }}"
+                        value="{{ \App\Support\FormInput::scalar('end_time') }}"
                         step="60"
                     >
                 </div>
@@ -197,7 +197,7 @@
                         type="number"
                         id="maximum_marks"
                         name="maximum_marks"
-                        value="{{ old('maximum_marks', '100.00') }}"
+                        value="{{ \App\Support\FormInput::scalar('maximum_marks', '100.00') }}"
                         min="0.01"
                         max="999999.99"
                         step="0.01"
@@ -212,7 +212,7 @@
                         type="number"
                         id="pass_marks"
                         name="pass_marks"
-                        value="{{ old('pass_marks', '40.00') }}"
+                        value="{{ \App\Support\FormInput::scalar('pass_marks', '40.00') }}"
                         min="0"
                         max="999999.99"
                         step="0.01"
@@ -227,7 +227,7 @@
                         name="description"
                         rows="4"
                         maxlength="5000"
-                    >{{ old('description') }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('description') }}</textarea>
                 </div>
 
                 <div class="form-actions">

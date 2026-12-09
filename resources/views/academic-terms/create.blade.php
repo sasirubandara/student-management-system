@@ -34,7 +34,7 @@
             <div class="student-edit-form__field">
                 <label for="name">Term name</label>
                 <input type="text" id="name" name="name"
-                       value="{{ old('name') }}" placeholder="e.g. First Term" maxlength="100" required
+                       value="{{ \App\Support\FormInput::scalar('name') }}" placeholder="e.g. First Term" maxlength="100" required
                        aria-invalid="@error('name') true @else false @enderror"
                        @error('name') aria-describedby="name-error" @enderror>
                 @error('name')
@@ -44,7 +44,7 @@
             <div class="student-edit-form__field">
                 <label for="term_number">Term sequence number</label>
                 <input type="number" id="term_number" name="term_number"
-                       value="{{ old('term_number') }}" placeholder="e.g. 1" min="1" max="255" step="1" required
+                       value="{{ \App\Support\FormInput::scalar('term_number') }}" placeholder="e.g. 1" min="1" max="255" step="1" required
                        aria-invalid="@error('term_number') true @else false @enderror"
                        @error('term_number') aria-describedby="term_number-error" @enderror>
                 @error('term_number')
@@ -54,7 +54,7 @@
             <div class="student-edit-form__field">
                 <label for="start_date">Start date</label>
                 <input type="date" id="start_date" name="start_date"
-                       value="{{ old('start_date') }}"  required
+                       value="{{ \App\Support\FormInput::scalar('start_date') }}"  required
                        aria-invalid="@error('start_date') true @else false @enderror"
                        @error('start_date') aria-describedby="start_date-error" @enderror>
                 @error('start_date')
@@ -64,7 +64,7 @@
             <div class="student-edit-form__field">
                 <label for="end_date">End date</label>
                 <input type="date" id="end_date" name="end_date"
-                       value="{{ old('end_date') }}"  required
+                       value="{{ \App\Support\FormInput::scalar('end_date') }}"  required
                        aria-invalid="@error('end_date') true @else false @enderror"
                        @error('end_date') aria-describedby="end_date-error" @enderror>
                 @error('end_date')

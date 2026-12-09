@@ -39,7 +39,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name', $academicClass->name) }}"
+                        value="{{ \App\Support\FormInput::scalar('name', $academicClass->name) }}"
                         maxlength="100"
                         required
                     >
@@ -56,7 +56,7 @@
                         type="text"
                         id="code"
                         name="code"
-                        value="{{ old('code', $academicClass->code) }}"
+                        value="{{ \App\Support\FormInput::scalar('code', $academicClass->code) }}"
                         maxlength="20"
                         required
                     >
@@ -75,7 +75,7 @@
                         @for ($grade = 1; $grade <= 13; $grade++)
                             <option
                                 value="{{ $grade }}"
-                                @selected(old('grade_level', $academicClass->grade_level) == $grade)
+                                @selected(\App\Support\FormInput::scalar('grade_level', $academicClass->grade_level) == $grade)
                             >
                                 Grade {{ $grade }}
                             </option>
@@ -92,7 +92,7 @@
                     <label for="academic_year">Academic Year</label>
 
                     @php
-                        $selectedYear = old(
+                        $selectedYear = \App\Support\FormInput::scalar(
                             'academic_year',
                             $academicClass->academic_year
                         );
@@ -161,7 +161,7 @@
                         name="description"
                         rows="4"
                         maxlength="5000"
-                    >{{ old('description', $academicClass->description) }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('description', $academicClass->description) }}</textarea>
 
                     @error('description')
                         <p class="student-edit-form__error">{{ $message }}</p>
@@ -173,12 +173,12 @@
 
                     <select id="status" name="status" required>
                         <option value="active"
-                            @selected(old('status', $academicClass->status) === 'active')>
+                            @selected(\App\Support\FormInput::scalar('status', $academicClass->status) === 'active')>
                             Active
                         </option>
 
                         <option value="inactive"
-                            @selected(old('status', $academicClass->status) === 'inactive')>
+                            @selected(\App\Support\FormInput::scalar('status', $academicClass->status) === 'inactive')>
                             Inactive
                         </option>
                     </select>

@@ -17,13 +17,17 @@ use Illuminate\View\View;
 class UserController extends Controller
 {
     /**
-- Display registered users with optional search.
+     * Display registered users with optional search.
      */
     public function index(Request $request): View
     {
         Gate::authorize('viewAny', User::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $users = User::query()
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -42,7 +46,7 @@ class UserController extends Controller
     }
 
     /**
-- Display the staff account creation form.
+     * Display the staff account creation form.
      */
     public function create(): View
     {
@@ -52,7 +56,7 @@ class UserController extends Controller
     }
 
     /**
-- Create a new staff account.
+     * Create a new staff account.
      */
     public function store(
         Request $request,
@@ -93,7 +97,7 @@ class UserController extends Controller
     }
 
     /**
-- Update a user's role while preserving at least one active administrator.
+     * Update a user's role while preserving at least one active administrator.
      */
     public function updateRole(
         Request $request,
@@ -190,7 +194,7 @@ class UserController extends Controller
     }
 
     /**
-- Activate or deactivate a user account.
+     * Activate or deactivate a user account.
      */
     public function updateStatus(
         Request $request,

@@ -40,7 +40,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name') }}"
+                        value="{{ \App\Support\FormInput::scalar('name') }}"
                         maxlength="100"
                         placeholder="Example: Grade 10 - A"
                         required
@@ -61,7 +61,7 @@
                         type="text"
                         id="code"
                         name="code"
-                        value="{{ old('code') }}"
+                        value="{{ \App\Support\FormInput::scalar('code') }}"
                         maxlength="20"
                         placeholder="Example: CLS-1001"
                         required
@@ -85,7 +85,7 @@
                         @for ($grade = 1; $grade <= 13; $grade++)
                             <option
                                 value="{{ $grade }}"
-                                @selected(old('grade_level') == $grade)
+                                @selected(\App\Support\FormInput::scalar('grade_level') == $grade)
                             >
                                 Grade {{ $grade }}
                             </option>
@@ -105,7 +105,7 @@
                     <label for="academic_year">Academic Year</label>
 
                     @php
-                        $preferredYear = old(
+                        $preferredYear = \App\Support\FormInput::scalar(
                             'academic_year',
                             $applicationSettings->get(
                                 'current_academic_year',
@@ -165,7 +165,7 @@
                         rows="4"
                         maxlength="5000"
                         placeholder="Enter additional class information..."
-                    >{{ old('description') }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('description') }}</textarea>
 
                     @error('description')
                         <p class="student-edit-form__error">{{ $message }}</p>
@@ -182,14 +182,14 @@
 
                         <option
                             value="active"
-                            @selected(old('status', 'active') === 'active')
+                            @selected(\App\Support\FormInput::scalar('status', 'active') === 'active')
                         >
                             Active
                         </option>
 
                         <option
                             value="inactive"
-                            @selected(old('status') === 'inactive')
+                            @selected(\App\Support\FormInput::scalar('status') === 'inactive')
                         >
                             Inactive
                         </option>

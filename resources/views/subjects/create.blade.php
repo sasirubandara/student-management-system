@@ -38,7 +38,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name') }}"
+                        value="{{ \App\Support\FormInput::scalar('name') }}"
                         maxlength="100"
                         placeholder="Example: Mathematics"
                         required
@@ -61,7 +61,7 @@
                         type="text"
                         id="code"
                         name="code"
-                        value="{{ old('code') }}"
+                        value="{{ \App\Support\FormInput::scalar('code') }}"
                         maxlength="20"
                         placeholder="Example: SUB-001"
                         required
@@ -86,7 +86,7 @@
                         rows="4"
                         maxlength="5000"
                         placeholder="Enter additional subject information..."
-                    >{{ old('description') }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('description') }}</textarea>
 
                     @error('description')
                         <p class="student-edit-form__error">
@@ -105,14 +105,14 @@
 
                         <option
                             value="active"
-                            @selected(old('status', 'active') === 'active')
+                            @selected(\App\Support\FormInput::scalar('status', 'active') === 'active')
                         >
                             Active
                         </option>
 
                         <option
                             value="inactive"
-                            @selected(old('status') === 'inactive')
+                            @selected(\App\Support\FormInput::scalar('status') === 'inactive')
                         >
                             Inactive
                         </option>

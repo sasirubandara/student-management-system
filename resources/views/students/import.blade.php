@@ -42,6 +42,7 @@
         @if (session('import_result'))
             @php
                 $result = session('import_result');
+                $omittedErrors = $result['omitted_errors'] ?? 0;
             @endphp
 
             <section class="report-panel">
@@ -65,6 +66,13 @@
                 @if ($result['file_error'])
                     <div class="error-summary" role="alert">
                         {{ $result['file_error'] }}
+                    </div>
+                @endif
+
+                @if ($omittedErrors > 0)
+                    <div class="error-summary" role="status">
+                        <p>Showing the first {{ count($result['errors']) }} of {{ $result['failed'] }} row errors.</p>
+                        <p>{{ $omittedErrors }} additional error details were omitted.</p>
                     </div>
                 @endif
 
@@ -110,7 +118,20 @@
             </p>
 
             <p>
-                Accepted file types: CSV. Maximum file size: 2 MB.
+                Accepted file types: CSV.
+                Maximum file size: {{ config('student_csv.max_file_size_kib') }} KiB.
+                Files must contain valid UTF-8 text.
+            </p>
+
+            <p>
+                Maximum student records per import:
+                {{ number_format(config('student_csv.max_records')) }}.
+                Empty rows are excluded from this limit.
+            </p>
+
+            <p>
+                Up to {{ max(0, (int) config('student_csv.max_detailed_errors')) }} detailed row errors will be displayed.
+                All failed records will still be counted.
             </p>
 
             <a
@@ -141,7 +162,7 @@
                         type="file"
                         id="file"
                         name="file"
-                        accept=".csv,text/csv,text/plain"
+                        accept=".csv"
                         required
                     >
 

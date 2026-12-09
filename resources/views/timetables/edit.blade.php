@@ -74,7 +74,7 @@
                             <option
                                 value="{{ $term->id }}"
                                 @selected(
-                                    old('academic_term_id', $timetableEntry->academic_term_id)
+                                    \App\Support\FormInput::scalar('academic_term_id', $timetableEntry->academic_term_id)
                                     == $term->id
                                 )
                             >
@@ -109,7 +109,7 @@
                             <option
                                 value="{{ $assignment->id }}"
                                 @selected(
-                                    old(
+                                    \App\Support\FormInput::scalar(
                                         'teaching_assignment_id',
                                         $timetableEntry->teaching_assignment_id
                                     ) == $assignment->id
@@ -158,7 +158,7 @@
                             <option
                                 value="{{ $dayNumber }}"
                                 @selected(
-                                    old('day_of_week', $timetableEntry->day_of_week)
+                                    \App\Support\FormInput::scalar('day_of_week', $timetableEntry->day_of_week)
                                     == $dayNumber
                                 )
                             >
@@ -183,7 +183,7 @@
                         type="time"
                         id="start_time"
                         name="start_time"
-                        value="{{ old('start_time', substr($timetableEntry->start_time, 0, 5)) }}"
+                        value="{{ \App\Support\FormInput::scalar('start_time', substr($timetableEntry->start_time, 0, 5)) }}"
                         required
                     >
 
@@ -203,7 +203,7 @@
                         type="time"
                         id="end_time"
                         name="end_time"
-                        value="{{ old('end_time', substr($timetableEntry->end_time, 0, 5)) }}"
+                        value="{{ \App\Support\FormInput::scalar('end_time', substr($timetableEntry->end_time, 0, 5)) }}"
                         required
                     >
 

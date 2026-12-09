@@ -61,7 +61,7 @@
                         type="text"
                         id="teacher_number"
                         name="teacher_number"
-                        value="{{ old('teacher_number') }}"
+                        value="{{ \App\Support\FormInput::scalar('teacher_number') }}"
                         maxlength="20"
                         required
                     >
@@ -81,7 +81,7 @@
                         type="text"
                         id="first_name"
                         name="first_name"
-                        value="{{ old('first_name') }}"
+                        value="{{ \App\Support\FormInput::scalar('first_name') }}"
                         maxlength="100"
                         autocomplete="given-name"
                         required
@@ -102,7 +102,7 @@
                         type="text"
                         id="last_name"
                         name="last_name"
-                        value="{{ old('last_name') }}"
+                        value="{{ \App\Support\FormInput::scalar('last_name') }}"
                         maxlength="100"
                         autocomplete="family-name"
                         required
@@ -123,7 +123,7 @@
                         type="email"
                         id="email"
                         name="email"
-                        value="{{ old('email') }}"
+                        value="{{ \App\Support\FormInput::scalar('email') }}"
                         maxlength="255"
                         autocomplete="email"
                     >
@@ -143,7 +143,7 @@
                         type="tel"
                         id="phone"
                         name="phone"
-                        value="{{ old('phone') }}"
+                        value="{{ \App\Support\FormInput::scalar('phone') }}"
                         maxlength="30"
                         autocomplete="tel"
                     >
@@ -163,7 +163,7 @@
                         type="date"
                         id="date_of_birth"
                         name="date_of_birth"
-                        value="{{ old('date_of_birth') }}"
+                        value="{{ \App\Support\FormInput::scalar('date_of_birth') }}"
                     >
 
                     @error('date_of_birth')
@@ -181,7 +181,7 @@
                         type="date"
                         id="employment_date"
                         name="employment_date"
-                        value="{{ old('employment_date', now()->toDateString()) }}"
+                        value="{{ \App\Support\FormInput::scalar('employment_date', now()->toDateString()) }}"
                         required
                     >
 
@@ -200,14 +200,14 @@
 
                         <option
                             value="active"
-                            @selected(old('status', 'active') === 'active')
+                            @selected(\App\Support\FormInput::scalar('status', 'active') === 'active')
                         >
                             Active
                         </option>
 
                         <option
                             value="inactive"
-                            @selected(old('status') === 'inactive')
+                            @selected(\App\Support\FormInput::scalar('status') === 'inactive')
                         >
                             Inactive
                         </option>

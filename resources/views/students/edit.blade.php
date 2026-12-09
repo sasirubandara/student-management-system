@@ -61,7 +61,7 @@
                                 type="text"
                                 id="first_name"
                                 name="first_name"
-                                value="{{ old('first_name', $student->first_name) }}"
+                                value="{{ \App\Support\FormInput::scalar('first_name', $student->first_name) }}"
                                 maxlength="100"
                                 required
                             >
@@ -80,7 +80,7 @@
                                 type="text"
                                 id="last_name"
                                 name="last_name"
-                                value="{{ old('last_name', $student->last_name) }}"
+                                value="{{ \App\Support\FormInput::scalar('last_name', $student->last_name) }}"
                                 maxlength="100"
                                 required
                             >
@@ -99,7 +99,7 @@
                                 type="date"
                                 id="date_of_birth"
                                 name="date_of_birth"
-                                value="{{ old('date_of_birth', $student->date_of_birth ? \Illuminate\Support\Carbon::parse($student->date_of_birth)->format('Y-m-d') : '') }}"
+                                value="{{ \App\Support\FormInput::scalar('date_of_birth', $student->date_of_birth ? \Illuminate\Support\Carbon::parse($student->date_of_birth)->format('Y-m-d') : '') }}"
                             >
 
                             @error('date_of_birth')
@@ -127,7 +127,7 @@
                                 type="email"
                                 id="email"
                                 name="email"
-                                value="{{ old('email', $student->email) }}"
+                                value="{{ \App\Support\FormInput::scalar('email', $student->email) }}"
                                 maxlength="255"
                             >
 
@@ -145,7 +145,7 @@
                                 type="text"
                                 id="phone"
                                 name="phone"
-                                value="{{ old('phone', $student->phone) }}"
+                                value="{{ \App\Support\FormInput::scalar('phone', $student->phone) }}"
                                 maxlength="30"
                             >
 
@@ -176,7 +176,7 @@
                                 type="text"
                                 id="student_number"
                                 name="student_number"
-                                value="{{ old('student_number', $student->student_number) }}"
+                                value="{{ \App\Support\FormInput::scalar('student_number', $student->student_number) }}"
                                 maxlength="20"
                                 required
                             >
@@ -197,7 +197,7 @@
                                 type="date"
                                 id="enrollment_date"
                                 name="enrollment_date"
-                                value="{{ old('enrollment_date', \Illuminate\Support\Carbon::parse($student->enrollment_date)->format('Y-m-d')) }}"
+                                value="{{ \App\Support\FormInput::scalar('enrollment_date', \Illuminate\Support\Carbon::parse($student->enrollment_date)->format('Y-m-d')) }}"
                                 required
                             >
 
@@ -213,12 +213,12 @@
 
                             <select id="status" name="status" required>
                                 <option value="active"
-                                    @selected(old('status', $student->status) === 'active')>
+                                    @selected(\App\Support\FormInput::scalar('status', $student->status) === 'active')>
                                     Active
                                 </option>
 
                                 <option value="inactive"
-                                    @selected(old('status', $student->status) === 'inactive')>
+                                    @selected(\App\Support\FormInput::scalar('status', $student->status) === 'inactive')>
                                     Inactive
                                 </option>
                             </select>

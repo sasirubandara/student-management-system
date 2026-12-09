@@ -368,7 +368,7 @@
                                                 <input
                                                     type="number"
                                                     name="results[{{ $index }}][marks_obtained]"
-                                                    value="{{ old(
+                                                    value="{{ \App\Support\FormInput::scalar(
                                                         $marksField,
                                                         $existingResult?->marks_obtained
                                                     ) }}"
@@ -384,7 +384,7 @@
                                                 <input
                                                     type="text"
                                                     name="results[{{ $index }}][remarks]"
-                                                    value="{{ old(
+                                                    value="{{ \App\Support\FormInput::scalar(
                                                         $remarksField,
                                                         $existingResult?->remarks
                                                     ) }}"

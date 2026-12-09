@@ -105,7 +105,7 @@
                             type="text"
                             id="institution_name"
                             name="institution_name"
-                            value="{{ old('institution_name', $settings['institution_name']) }}"
+                            value="{{ \App\Support\FormInput::scalar('institution_name', $settings['institution_name']) }}"
                             maxlength="255"
                             autocomplete="organization"
                             placeholder="Enter institution name"
@@ -137,7 +137,7 @@
                             type="email"
                             id="institution_email"
                             name="institution_email"
-                            value="{{ old('institution_email', $settings['institution_email']) }}"
+                            value="{{ \App\Support\FormInput::scalar('institution_email', $settings['institution_email']) }}"
                             maxlength="255"
                             autocomplete="email"
                             placeholder="office@example.org"
@@ -168,7 +168,7 @@
                             type="tel"
                             id="institution_phone"
                             name="institution_phone"
-                            value="{{ old('institution_phone', $settings['institution_phone']) }}"
+                            value="{{ \App\Support\FormInput::scalar('institution_phone', $settings['institution_phone']) }}"
                             maxlength="50"
                             autocomplete="tel"
                             placeholder="Enter phone number"
@@ -206,7 +206,7 @@
                                 aria-invalid="true"
                                 aria-describedby="institution-address-error"
                             @enderror
-                        >{{ old('institution_address', $settings['institution_address']) }}</textarea>
+                        >{{ \App\Support\FormInput::scalar('institution_address', $settings['institution_address']) }}</textarea>
 
                         @error('institution_address')
                             <p
@@ -263,7 +263,7 @@
                             type="number"
                             id="current_academic_year"
                             name="current_academic_year"
-                            value="{{ old('current_academic_year', $settings['current_academic_year']) }}"
+                            value="{{ \App\Support\FormInput::scalar('current_academic_year', $settings['current_academic_year']) }}"
                             min="2000"
                             max="2100"
                             step="1"
@@ -376,7 +376,7 @@
                             @foreach ($timezones as $timezone)
                                 <option
                                     value="{{ $timezone }}"
-                                    @selected(old('timezone', $settings['timezone']) === $timezone)
+                                    @selected(\App\Support\FormInput::scalar('timezone', $settings['timezone']) === $timezone)
                                 >
                                     {{ $timezone }}
                                 </option>
@@ -420,7 +420,7 @@
                             @foreach ($dateFormats as $dateFormat)
                                 <option
                                     value="{{ $dateFormat }}"
-                                    @selected(old('date_format', $settings['date_format']) === $dateFormat)
+                                    @selected(\App\Support\FormInput::scalar('date_format', $settings['date_format']) === $dateFormat)
                                 >
                                     {{ now()->format($dateFormat) }}
                                     ({{ $dateFormat }})

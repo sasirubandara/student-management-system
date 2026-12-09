@@ -88,7 +88,7 @@
 
                                 <option
                                     value="{{ $student->id }}"
-                                    @selected(old('student_id') == $student->id)
+                                    @selected(\App\Support\FormInput::scalar('student_id') == $student->id)
                                 >
                                     {{ $student->student_number }}
                                     -
@@ -123,7 +123,7 @@
 
                                 <option
                                     value="{{ $academicClass->id }}"
-                                    @selected(old('academic_class_id') == $academicClass->id)
+                                    @selected(\App\Support\FormInput::scalar('academic_class_id') == $academicClass->id)
                                 >
                                     {{ $academicClass->name }}
                                     ({{ $academicClass->code }})
@@ -152,7 +152,7 @@
                             type="date"
                             id="enrollment_date"
                             name="enrollment_date"
-                            value="{{ old('enrollment_date', now()->toDateString()) }}"
+                            value="{{ \App\Support\FormInput::scalar('enrollment_date', now()->toDateString()) }}"
                             required
                         >
 
@@ -175,21 +175,21 @@
 
                             <option
                                 value="active"
-                                @selected(old('status', 'active') === 'active')
+                                @selected(\App\Support\FormInput::scalar('status', 'active') === 'active')
                             >
                                 Active
                             </option>
 
                             <option
                                 value="completed"
-                                @selected(old('status') === 'completed')
+                                @selected(\App\Support\FormInput::scalar('status') === 'completed')
                             >
                                 Completed
                             </option>
 
                             <option
                                 value="withdrawn"
-                                @selected(old('status') === 'withdrawn')
+                                @selected(\App\Support\FormInput::scalar('status') === 'withdrawn')
                             >
                                 Withdrawn
                             </option>
@@ -217,7 +217,7 @@
                         rows="4"
                         maxlength="5000"
                         placeholder="Enter any additional enrollment information..."
-                    >{{ old('notes') }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('notes') }}</textarea>
 
                     @error('notes')
                         <span class="field-error">{{ $message }}</span>

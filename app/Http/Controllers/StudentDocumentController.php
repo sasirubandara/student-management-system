@@ -6,6 +6,8 @@ use App\Models\Student;
 use App\Models\StudentDocument;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\StudentDocumentFilename;
+use App\Services\Documents\StudentDocumentPath;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -54,11 +56,12 @@ class StudentDocumentController extends Controller
 
         $disk = Storage::disk('student_documents');
 
-        // Ensure the stored path belongs to this student's directory.
-        $expectedDirectory = 'students/'.$student->getKey().'/';
-
+        // Validate the stored path before accessing the private filesystem.
         abort_unless(
-            Str::startsWith($document->file_path, $expectedDirectory),
+            StudentDocumentPath::isValid(
+                $student->getKey(),
+                $document->file_path
+            ),
             404
         );
 
@@ -71,7 +74,9 @@ class StudentDocumentController extends Controller
         // Force download instead of displaying the file in the browser.
         return $disk->download(
             $document->file_path,
-            $document->original_name,
+            StudentDocumentFilename::sanitize(
+                $document->original_name
+            ),
             [
                 'Content-Type' => 'application/octet-stream',
                 'X-Content-Type-Options' => 'nosniff',
@@ -106,13 +111,11 @@ class StudentDocumentController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Ensure the stored path belongs to this student's directory.
-            $expectedDirectory = 'students/'.$student->getKey().'/';
-
+            // Validate the stored path before deleting document metadata.
             abort_unless(
-                Str::startsWith(
-                    $scopedDocument->file_path,
-                    $expectedDirectory
+                StudentDocumentPath::isValid(
+                    $student->getKey(),
+                    $scopedDocument->file_path
                 ),
                 404
             );
@@ -211,6 +214,7 @@ class StudentDocumentController extends Controller
             'file' => [
                 'required',
                 'file',
+                'extensions:pdf,jpg,jpeg,png',
                 'mimes:pdf,jpg,jpeg,png',
                 'mimetypes:application/pdf,image/jpeg,image/png',
                 'max:5120',
@@ -275,7 +279,9 @@ class StudentDocumentController extends Controller
 
                     'category' => $validated['category'],
 
-                    'original_name' => $this->safeOriginalName($file),
+                    'original_name' => StudentDocumentFilename::sanitize(
+                        $file->getClientOriginalName()
+                    ),
 
                     'file_path' => $storedPath,
 
@@ -349,26 +355,5 @@ class StudentDocumentController extends Controller
         return redirect()
             ->route('students.documents.index', $student)
             ->with('success', 'Student document uploaded successfully.');
-    }
-
-    /**
-     * Return a safe version of the original filename for display.
-     */
-    private function safeOriginalName(UploadedFile $file): string
-    {
-        $filename = basename(
-            str_replace('\\', '/', $file->getClientOriginalName())
-        );
-
-        // Remove control characters from the uploaded filename.
-        $filename = preg_replace('/[\x00-\x1F\x7F]/', '', $filename) ?? '';
-
-        $filename = trim($filename);
-
-        if ($filename === '') {
-            $filename = 'document';
-        }
-
-        return mb_substr($filename, 0, 255);
     }
 }

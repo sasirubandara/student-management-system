@@ -8,6 +8,7 @@ use App\Models\ReportExportRequest;
 use App\Models\Student;
 use App\Services\AuditLogger;
 use App\Services\Reports\ReportExportFileGenerator;
+use App\Services\Reports\ReportExportPath;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -120,14 +121,13 @@ class GenerateReportExport implements ShouldQueue
             );
         }
 
-        $content = $generator->generate($export);
+        $path = ReportExportPath::file(
+            $export->uuid,
+            $this->processingToken,
+            $export->format
+        );
 
-        $path = 'report-exports/'
-            .$export->uuid
-            .'/'
-            .$this->processingToken
-            .'/report.'
-            .$export->format;
+        $content = $generator->generate($export);
 
         $disk = Storage::disk('local');
 
@@ -191,7 +191,11 @@ class GenerateReportExport implements ShouldQueue
             });
         } catch (Throwable $exception) {
             try {
-                $disk->delete($path);
+                if (! $disk->delete($path)) {
+                    throw new RuntimeException(
+                        'Private report file cleanup failed.'
+                    );
+                }
             } catch (Throwable $cleanupException) {
                 // Keep the original failure available to the queue worker.
                 // A later cleanup pass must remove any remaining private file.
@@ -238,16 +242,19 @@ class GenerateReportExport implements ShouldQueue
             return;
         }
 
-        // Derive the file path from trusted identifiers rather than $export->storage_path.
-        $path = 'report-exports/'
-            .$export->uuid
-            .'/'
-            .$this->processingToken
-            .'/report.'
-            .$export->format;
-
+        // Derive the file path from validated identifiers rather than stored paths.
         try {
-            Storage::disk('local')->delete($path);
+            $path = ReportExportPath::file(
+                $export->uuid,
+                $this->processingToken,
+                $export->format
+            );
+
+            if (! Storage::disk('local')->delete($path)) {
+                throw new RuntimeException(
+                    'Private report file cleanup failed.'
+                );
+            }
         } catch (Throwable $cleanupException) {
             Log::warning('Failed to clean up a report export file.', [
                 'report_export_request_id' => $export->id,

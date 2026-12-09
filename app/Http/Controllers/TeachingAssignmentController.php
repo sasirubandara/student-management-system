@@ -29,7 +29,11 @@ class TeachingAssignmentController extends Controller
     {
         Gate::authorize('viewAny', TeachingAssignment::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $assignments = TeachingAssignment::query()
             ->with(['teacher', 'academicClass', 'subject'])
