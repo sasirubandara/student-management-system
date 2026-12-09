@@ -314,3 +314,56 @@ it('allows an administrator to download their own completed export', function ()
         'auditable_id' => $export->id,
     ]);
 });
+
+it('rejects invalid report file metadata without altering existing private files', function (
+    array $attributes
+): void {
+    Storage::fake('local');
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = completeDownloadTestExport(
+        makeDownloadTestExport($staff)
+    );
+
+    $originalPath = $export->storage_path;
+
+    $export->update($attributes);
+
+    $this->actingAs($staff)
+        ->get(route(
+            'reports.exports.download',
+            $export->uuid
+        ))
+        ->assertNotFound();
+
+    Storage::disk('local')
+        ->assertExists($originalPath);
+
+    expect(Storage::disk('local')->get($originalPath))
+        ->toBe('%PDF-1.4 test report');
+
+    $this->assertDatabaseMissing('audit_logs', [
+        'event' => 'reports.export.downloaded',
+        'auditable_id' => $export->id,
+    ]);
+})->with([
+    'missing processing token' => [
+        ['processing_token' => null],
+    ],
+    'invalid processing token' => [
+        ['processing_token' => 'invalid-token'],
+    ],
+    'unexpected storage disk' => [
+        ['storage_disk' => 'public'],
+    ],
+    'missing storage path' => [
+        ['storage_path' => null],
+    ],
+    'missing storage disk' => [
+        ['storage_disk' => null],
+    ],
+]);

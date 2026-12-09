@@ -37,7 +37,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name') }}"
+                        value="{{ \App\Support\FormInput::scalar('name') }}"
                         maxlength="255"
                         required
                     >
@@ -56,7 +56,7 @@
                         type="email"
                         id="email"
                         name="email"
-                        value="{{ old('email') }}"
+                        value="{{ \App\Support\FormInput::scalar('email') }}"
                         maxlength="255"
                         required
                     >

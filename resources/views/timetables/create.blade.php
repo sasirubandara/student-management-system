@@ -72,7 +72,7 @@
                         @foreach ($terms as $term)
                             <option
                                 value="{{ $term->id }}"
-                                @selected(old('academic_term_id') == $term->id)
+                                @selected(\App\Support\FormInput::scalar('academic_term_id') == $term->id)
                             >
                                 {{ $term->academicYear?->name }}
                                 — {{ $term->name }}
@@ -104,7 +104,7 @@
                         @foreach ($assignments as $assignment)
                             <option
                                 value="{{ $assignment->id }}"
-                                @selected(old('teaching_assignment_id') == $assignment->id)
+                                @selected(\App\Support\FormInput::scalar('teaching_assignment_id') == $assignment->id)
                             >
                                 {{ $assignment->academicClass?->name }}
                                 —
@@ -148,7 +148,7 @@
                         ] as $dayNumber => $dayName)
                             <option
                                 value="{{ $dayNumber }}"
-                                @selected(old('day_of_week') == $dayNumber)
+                                @selected(\App\Support\FormInput::scalar('day_of_week') == $dayNumber)
                             >
                                 {{ $dayName }}
                             </option>
@@ -171,7 +171,7 @@
                         type="time"
                         id="start_time"
                         name="start_time"
-                        value="{{ old('start_time') }}"
+                        value="{{ \App\Support\FormInput::scalar('start_time') }}"
                         required
                     >
 
@@ -191,7 +191,7 @@
                         type="time"
                         id="end_time"
                         name="end_time"
-                        value="{{ old('end_time') }}"
+                        value="{{ \App\Support\FormInput::scalar('end_time') }}"
                         required
                     >
 

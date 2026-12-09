@@ -312,7 +312,7 @@
                                             @checked(
                                                 in_array(
                                                     $subject->id,
-                                                    old('subject_ids', [])
+                                                    \App\Support\FormInput::selection('subject_ids', [])
                                                 )
                                             )
                                         >

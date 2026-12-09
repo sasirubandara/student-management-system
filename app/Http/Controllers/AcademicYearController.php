@@ -15,13 +15,17 @@ use Illuminate\View\View;
 class AcademicYearController extends Controller
 {
     /**
-     * Display a searchable, paginated academic-year listing.
+- Display a searchable, paginated academic-year listing.
      */
     public function index(Request $request): View
     {
         Gate::authorize('viewAny', AcademicYear::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $academicYears = AcademicYear::query()
             ->withCount('terms')
@@ -46,7 +50,7 @@ class AcademicYearController extends Controller
     }
 
     /**
-     * Display the academic-year creation form.
+- Display the academic-year creation form.
      */
     public function create(): View
     {
@@ -56,7 +60,7 @@ class AcademicYearController extends Controller
     }
 
     /**
-     * Store an academic year using the validated service.
+- Store an academic year using the validated service.
      */
     public function store(
         StoreAcademicYearRequest $request,
@@ -84,7 +88,7 @@ class AcademicYearController extends Controller
     }
 
     /**
-     * Display an academic year and its terms.
+- Display an academic year and its terms.
      */
     public function show(AcademicYear $academicYear): View
     {
@@ -100,7 +104,7 @@ class AcademicYearController extends Controller
     }
 
     /**
-     * Display the editing form.
+- Display the editing form.
      */
     public function edit(AcademicYear $academicYear): View
     {
@@ -110,7 +114,7 @@ class AcademicYearController extends Controller
     }
 
     /**
-     * Update an academic year using the validated service.
+- Update an academic year using the validated service.
      */
     public function update(
         UpdateAcademicYearRequest $request,

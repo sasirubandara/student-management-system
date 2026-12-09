@@ -6,12 +6,14 @@ use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
 use App\Services\AuditLogger;
 use App\Services\Reports\ReportExportAccess;
+use App\Services\Reports\ReportExportPath;
 use App\Services\Reports\ReportExportRequestCreator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportExportRequestController extends Controller
@@ -128,28 +130,19 @@ class ReportExportRequestController extends Controller
         );
 
         abort_unless(
-            in_array($export->format, [
-                ReportExportRequest::FORMAT_PDF,
-                ReportExportRequest::FORMAT_XLSX,
-            ], true),
+            is_string($export->processing_token),
             404
         );
 
-        abort_unless(
-            is_string($export->processing_token)
-                && preg_match(
-                    '/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i',
-                    $export->processing_token
-                ) === 1,
-            404
-        );
-
-        $expectedPath = 'report-exports/'
-            .$export->uuid
-            .'/'
-            .$export->processing_token
-            .'/report.'
-            .$export->format;
+        try {
+            $expectedPath = ReportExportPath::file(
+                $export->uuid,
+                $export->processing_token,
+                $export->format
+            );
+        } catch (InvalidArgumentException) {
+            abort(404);
+        }
 
         // Never use an arbitrary disk or file path from an export record.
         abort_unless(

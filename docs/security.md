@@ -6,7 +6,7 @@ The Student Management System incorporates application-level security controls t
 
 Security improvements are implemented incrementally, with automated regression testing and compatibility verification.
 
-This document describes the HTTP security header architecture, authentication and session lifecycle protection, login rate limiting, sensitive response caching, authorization and resource access control, configuration options, verification procedures, and known limitations.
+This document describes the HTTP security header architecture, authentication and session lifecycle protection, login rate limiting, sensitive response caching, authorization and resource access control, input validation and file security, configuration options, verification procedures, and known limitations.
 
 ## HTTP Security Headers
 
@@ -154,7 +154,7 @@ The HTTP security header implementation complements existing application mechani
 - Session authentication and request forgery protection.
 - Laravel Sanctum token authentication and token abilities.
 - Private document and report export storage.
-- CSV and XLSX formula-injection protection.
+- Field-specific CSV formatting and explicit XLSX string binding to mitigate spreadsheet formula interpretation.
 - Sensitive audit property filtering.
 
 These controls are maintained independently of the HTTP security header configuration.
@@ -578,7 +578,205 @@ Persisted administrator revalidation applies to selected academic services, not 
 
 SQLite feature tests verify authorization decisions and rejected-operation integrity but do not independently establish MySQL row-lock contention behavior. Existing MySQL scheduling integration scenarios provide complementary concurrency coverage; they do not establish concurrent administrator permission revocation safety, exhaustive lock-order compatibility, or application-wide deadlock freedom. Integration verification of this feature remains pending.
 
-These application safeguards do not constitute comprehensive security certification. Input validation, file security, API token lifecycle, privacy, and production infrastructure remain separate areas of review.
+These application safeguards do not constitute comprehensive security certification. Input validation and file security are addressed in the following section. API token lifecycle, privacy, and production infrastructure remain separate areas of review.
+
+## Input Validation and File Security Hardening
+
+### Overview
+
+The application applies defensive input validation, private file handling, configurable resource limits, spreadsheet export formatting, and type-safe form restoration while preserving existing authentication, authorization, academic business rules, and storage architecture.
+
+### Security Architecture
+
+| Component | Responsibility |
+|---|---|
+| Participating HTTP controllers | Search parameter and request validation |
+| `app/Services/Documents/StudentDocumentPath.php` | Student-specific private document path validation |
+| `app/Services/Documents/StudentDocumentFilename.php` | Original document filename sanitization |
+| `app/Services/StudentCsvImporter.php` | CSV preflight validation, record processing, and bounded error reporting |
+| `config/student_csv.php` | Configurable CSV resource limits |
+| `app/Services/Exports/CsvCellFormatter.php` | Field-specific CSV export formatting |
+| Academic XLSX export classes | Explicit spreadsheet string binding |
+| `app/Services/Reports/ReportExportPath.php` | Validated report file and directory construction |
+| `app/Jobs/GenerateReportExport.php` | Private generation and failure recovery |
+| `app/Http/Controllers/ReportExportRequestController.php` | Authorized downloads and storage metadata validation |
+| `app/Console/Commands/CleanupReportExports.php` | Validated expired and failed export cleanup |
+| `app/Support/FormInput.php` | Type-safe restoration of previously submitted form input |
+
+### Request Validation and Mass Assignment
+
+Selected search endpoints validate input as a nullable string with a maximum length of 255 characters before applying search filters. Student promotion creation validates optional source enrollment identifiers as positive integers.
+
+Regression tests verify protection of selected server-controlled attributes, including primary keys, timestamps, archive state, persistent authentication attributes, document metadata, and asynchronous report export lifecycle metadata.
+
+Request validation and explicit persistence rules complement model mass assignment restrictions. Internal attributes are not universally immutable; trusted application services remain responsible for assigning them correctly.
+
+### Student Document Security
+
+Document uploads retain the existing PDF, JPG, JPEG, and PNG allowlist and a maximum upload size of 5,120 KiB.
+
+The application validates permitted filename extensions and detected MIME types. Generated storage filenames use server-controlled identifiers and extensions derived from detected MIME types. Original filenames are sanitized to remove directory components and control characters, apply a safe fallback when needed, and restrict filename length.
+
+Document download and deletion operations validate that stored paths belong to the associated student and follow the permitted private document path structure. Authorization and student relationship checks remain mandatory.
+
+Downloads use attachment responses with an application-controlled content type and MIME-sniffing protection.
+
+Newly written files are subject to cleanup when participating persistence operations fail. Database rollback and filesystem cleanup remain separate operations, and cleanup failures require operational attention.
+
+Upload validation does not establish malware scanning, full document structural verification, or a guarantee that permitted documents contain no harmful content.
+
+### CSV Import Security
+
+Student CSV imports use preflight checks before student record persistence.
+
+The importer:
+
+- Enforces the configured file size against actual file bytes.
+- Rejects invalid UTF-8 sequences and embedded null bytes.
+- Supports valid UTF-8 content with or without a byte order mark.
+- Normalizes supported header names and rejects empty, duplicate, and unsupported headers.
+- Requires mandatory student columns.
+- Counts non-empty logical CSV records before persistence, including malformed, invalid, and duplicate records.
+- Preserves valid quoted fields and multiline field handling.
+
+Valid records may still be imported when other records within an accepted file fail individual validation.
+
+The importer uses PHP's CSV parsing behavior. These checks do not establish exhaustive validation of malformed CSV grammar or concurrent duplicate-import scenarios.
+
+### Configurable CSV Resource Limits
+
+The following defaults are defined in `config/student_csv.php`.
+
+| Configuration key | Default | Purpose |
+|---|---:|---|
+| `max_file_size_kib` | 2048 | Maximum accepted file size in KiB |
+| `max_records` | 5000 | Maximum non-empty logical records |
+| `max_detailed_errors` | 100 | Maximum retained row error messages |
+| `max_error_message_bytes` | 512 | Maximum UTF-8 bytes per retained message |
+
+The file size limit applies to HTTP validation and importer preflight. The logical record limit excludes the header and empty rows; quoted multiline fields count as logical records rather than physical lines.
+
+Error detail limits do not alter total failed-record counts. Individual retained messages are truncated at UTF-8-aware byte boundaries, including any truncation suffix.
+
+With default settings, retained row error message strings are limited to a combined maximum of 51,200 bytes. This is not a limit on total serialized session size, request memory usage, or complete response size.
+
+### CSV Error Data Minimization
+
+Unsupported column errors do not reproduce uploaded column names. Duplicate-record errors do not reproduce supplied student numbers. Import summaries retain accurate imported, failed, and omitted-error counts independently of the retained detail limits.
+
+These controls reduce unnecessary data reflection and session payload growth but do not establish comprehensive privacy protection for all validation, logging, or session data.
+
+### Spreadsheet Export Protection
+
+Student CSV exports use `CsvCellFormatter` for field-specific formatting. General text fields receive defensive apostrophe prefixes when values begin with recognized spreadsheet formula-like characters, including values preceded by applicable whitespace.
+
+Telephone number formatting preserves supported international telephone number representations through a dedicated compatibility exception. This is not strict telephone number validation. CSV spreadsheet interpretation varies by application and import settings; the formatter is not universal formula-injection prevention.
+
+Academic XLSX exports retain explicit string binding through the existing spreadsheet export classes. Workbook regression tests verify cell data types and content preservation for selected formula-like strings, leading-zero identifiers, institution information, student names, and Sinhala and Tamil text.
+
+These checks complement existing report authorization and auditing.
+
+### Private Academic Report File Security
+
+`ReportExportPath` centralizes private report path construction while preserving the existing layout:
+
+```text
+report-exports/{export-uuid}/{processing-token}/report.{format}
+```
+
+Export identifiers and processing tokens must match the expected UUID structure. Supported formats are restricted to PDF and XLSX.
+
+The generation job validates its intended path before generating content. Downloads require existing authorization, ownership, completion status, and expiration checks. Stored disk and path metadata must match the expected private location.
+
+Failure handling derives file locations from validated identifiers rather than arbitrary stored paths. Unsuccessful deletion operations are handled through existing cleanup error handling mechanisms.
+
+Expired and failed export cleanup validates the export directory and preserves existing database row locking and status revalidation. Cleanup remains scoped to the export directory and can remove files belonging to multiple generation attempts.
+
+Existing attempt ownership, transactional completion, and stale-worker protection remain in place.
+
+Canonical path validation does not independently establish protection against filesystem-level symbolic link manipulation, hostile local filesystem access, or every concurrent storage operation.
+
+### Type-Safe Form Rendering
+
+`FormInput` provides explicit scalar and selection-array restoration methods.
+
+The scalar method preserves scalar values and null. Invalid non-scalar values fall back to an appropriate supplied scalar default or null.
+
+The selection method preserves scalar entries and excludes incorrectly typed nested entries. Non-array input returns an empty selection.
+
+Nested form input remains supported through Laravel's existing old-input lookup behavior.
+
+Thirty existing Blade templates were migrated to the shared helper while preserving escaped output syntax.
+
+Seventeen regression cases verify previously submitted text escaping, malformed scalar input recovery, student form rendering, scalar preservation, selection handling, nested fields, defaults, and HTTP validation redirect behavior.
+
+The helper provides rendering type safety, not a replacement for request validation, authorization, or context-appropriate output escaping.
+
+### Automated Regression Coverage
+
+The implementation adds 437 automated regression cases across dedicated and existing test suites.
+
+Dedicated coverage includes:
+
+- `SearchInputValidationTest`
+- `MassAssignmentProtectionTest`
+- `StudentDocumentContentValidationTest`
+- `StudentDocumentPathTest`
+- `StudentDocumentFilenameTest`
+- `StudentCsvImportSecurityTest`
+- `StudentCsvExportSecurityTest`
+- `CsvCellFormatterTest`
+- `AcademicXlsxExportSecurityTest`
+- `ReportExportPathTest`
+- `UntrustedContentRenderingTest`
+
+Existing document management, promotion, asynchronous report request, generation, download, and cleanup suites include additional cases.
+
+Run the complete application regression suite:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest
+```
+
+### Local Verification Results
+
+On December 9, 2026, the complete local application regression suite passed following input validation and file security hardening.
+
+| Verification | Result |
+|---|---|
+| Previous regression baseline | 1,789 tests |
+| Additional regression cases | 437 |
+| Complete regression suite | 2,226 passed |
+| Assertions | 8,097 |
+| Failed tests | 0 |
+| Execution duration | 178.84 seconds |
+| Laravel Pint | 341 files passed |
+| PHP version | 8.5.12 |
+| Automated test count increase | 24.43% |
+| Composer validation | Passed |
+| Composer security audit | No advisories reported |
+| Composer platform requirements | Passed |
+| Configuration caching | Passed |
+| Route caching | Passed |
+| Event caching | Passed |
+| Blade compilation | Passed |
+| Vite production build | Passed |
+| New database migrations | None |
+| New application dependencies | None |
+
+The final complete regression and Pint results were recorded after the rendering compatibility tests were completed. Other quality gate results were recorded during earlier implementation verification.
+
+Test count growth is not a source code coverage measurement.
+
+### Operational and Verification Limitations
+
+The recorded tests verify selected application behavior in the local development environment.
+
+Production deployments must separately address malware scanning requirements, filesystem permissions, symbolic link handling, PHP and web server upload limits, session storage capacity, execution time limits, resource monitoring, storage recovery, and deployment-specific security configuration.
+
+CSV formatting does not guarantee identical behavior in every spreadsheet application. File type validation does not guarantee that accepted documents are harmless. Local tests do not establish exhaustive concurrency safety, production security certification, or protection against every possible application vulnerability.
+
+Dedicated CI workflows and production infrastructure compatibility require separate verification.
 
 ## Infrastructure Responsibilities and Limitations
 
@@ -601,6 +799,16 @@ The current implementation does not establish comprehensive security certificati
 
 ## Further Security Improvements
 
-Planned security work includes input validation and file security hardening, REST API security and token lifecycle review, security logging and privacy improvements, automated dependency security checks, and production security configuration. Continued authentication and authorization regression coverage, browser verification, and additional database concurrency testing remain important.
+The planned implementation of HTTP security headers, authentication and session lifecycle protection, authorization and resource access control, and input validation and file security hardening is complete.
+
+Remaining priorities include:
+
+- REST API security and token lifecycle review.
+- Security logging and privacy improvements.
+- Automated dependency security checks and regression verification.
+- Production security configuration and deployment validation.
+- Continued browser compatibility and database concurrency verification.
+
+Operational file security, malware scanning requirements, infrastructure-level resource controls, and production monitoring remain subject to deployment-specific assessment.
 
 Each improvement should be evaluated against the existing architecture and verified through focused regression testing.

@@ -40,7 +40,7 @@
                         type="email"
                         id="email"
                         name="email"
-                        value="{{ old('email') }}"
+                        value="{{ \App\Support\FormInput::scalar('email') }}"
                         placeholder="Enter your email address"
                         autocomplete="username"
                         maxlength="255"

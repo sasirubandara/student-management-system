@@ -3,11 +3,11 @@
 namespace App\Console\Commands;
 
 use App\Models\ReportExportRequest;
+use App\Services\Reports\ReportExportPath;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -156,13 +156,9 @@ class CleanupReportExports extends Command
                     return true;
                 }
 
-                if (! Str::isUuid($current->uuid)) {
-                    throw new RuntimeException(
-                        'Invalid export identifier.'
-                    );
-                }
-
-                $directory = 'report-exports/'.$current->uuid;
+                $directory = ReportExportPath::directory(
+                    $current->uuid
+                );
 
                 $disk = Storage::disk('local');
 

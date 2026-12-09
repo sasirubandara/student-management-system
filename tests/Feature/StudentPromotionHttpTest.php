@@ -297,3 +297,138 @@ it('allows editing notes on a promoted source enrollment', function (): void {
         'notes' => 'Historical administrative clarification.',
     ]);
 });
+
+it('accepts valid optional source enrollment selections', function (
+    string $selection
+): void {
+    $admin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $parameters = match ($selection) {
+        'missing' => [],
+        'empty' => [
+            'source_enrollment_id' => '',
+        ],
+        'existing' => [
+            'source_enrollment_id' => $this->sourceEnrollment->id,
+        ],
+    };
+
+    $this->actingAs($admin)
+        ->get(route('student-promotions.create', $parameters))
+        ->assertOk()
+        ->assertSessionHasNoErrors();
+})->with([
+    'missing source enrollment identifier' => ['missing'],
+    'empty source enrollment identifier' => ['empty'],
+    'existing source enrollment identifier' => ['existing'],
+]);
+
+it('rejects invalid source enrollment selection parameters', function (
+    mixed $identifier
+): void {
+    $admin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $originalPromotionCount = StudentPromotion::query()->count();
+
+    $originalEnrollmentCount = StudentEnrollment::query()->count();
+
+    $originalSourceAttributes = $this->sourceEnrollment
+        ->fresh()
+        ->getAttributes();
+
+    $this->actingAs($admin)
+        ->getJson(route('student-promotions.create', [
+            'source_enrollment_id' => $identifier,
+        ]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('source_enrollment_id');
+
+    expect(StudentPromotion::query()->count())
+        ->toBe($originalPromotionCount);
+
+    expect(StudentEnrollment::query()->count())
+        ->toBe($originalEnrollmentCount);
+
+    expect(
+        $this->sourceEnrollment->fresh()->getAttributes()
+    )->toBe($originalSourceAttributes);
+})->with([
+    'zero identifier' => [0],
+    'negative identifier' => [-1],
+    'decimal identifier' => ['1.5'],
+    'non-numeric identifier' => ['invalid'],
+    'array identifier' => [[1]],
+    'nested array identifier' => [
+        ['selection' => [1]],
+    ],
+]);
+
+it('redirects browser requests with invalid source enrollment selections', function (
+    mixed $identifier
+): void {
+    $admin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $returnUrl = route('student-promotions.create');
+
+    $this->actingAs($admin)
+        ->from($returnUrl)
+        ->get(route('student-promotions.create', [
+            'source_enrollment_id' => $identifier,
+        ]))
+        ->assertRedirect($returnUrl)
+        ->assertSessionHasErrors('source_enrollment_id');
+})->with([
+    'zero identifier' => [0],
+    'negative identifier' => [-1],
+    'decimal identifier' => ['1.5'],
+    'non-numeric identifier' => ['invalid'],
+    'array identifier' => [[1]],
+    'nested array identifier' => [
+        ['selection' => [1]],
+    ],
+]);
+
+it('renders the promotion form safely after invalid source enrollment input is flashed', function (
+    array $identifier
+): void {
+    $admin = User::factory()->create([
+        'role' => User::ROLE_ADMIN,
+        'is_active' => true,
+    ]);
+
+    $returnUrl = route('student-promotions.create');
+
+    $originalPromotionCount = StudentPromotion::query()->count();
+
+    $originalEnrollmentCount = StudentEnrollment::query()->count();
+
+    $this->actingAs($admin)
+        ->from($returnUrl)
+        ->followingRedirects()
+        ->get(route('student-promotions.create', [
+            'source_enrollment_id' => $identifier,
+        ]))
+        ->assertOk()
+        ->assertSee('Please correct the following errors:')
+        ->assertSee('Current Enrollment');
+
+    expect(StudentPromotion::query()->count())
+        ->toBe($originalPromotionCount);
+
+    expect(StudentEnrollment::query()->count())
+        ->toBe($originalEnrollmentCount);
+})->with([
+    'array source enrollment' => [[1]],
+    'nested array source enrollment' => [
+        ['selection' => [1]],
+    ],
+]);

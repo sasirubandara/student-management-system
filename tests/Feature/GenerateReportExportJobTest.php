@@ -555,3 +555,50 @@ it('limits terminal failure updates to the owning export request', function (): 
         ->and($second->fresh()->status)
         ->toBe(ReportExportRequest::STATUS_PROCESSING);
 });
+
+it('rejects invalid persisted export identifiers before generating report content', function (): void {
+    Storage::fake('local');
+
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $export = makeQueuedReportExport($staff);
+
+    $export->forceFill([
+        'uuid' => 'invalid-export-identifier',
+    ])->save();
+
+    $generator = Mockery::mock(
+        ReportExportFileGenerator::class
+    );
+
+    $generator->shouldNotReceive('generate');
+
+    $job = new GenerateReportExport($export->id);
+
+    expect(fn () => $job->handle($generator))
+        ->toThrow(InvalidArgumentException::class);
+
+    $job->failed(
+        new RuntimeException('Report generation failed.')
+    );
+
+    $stored = $export->fresh();
+
+    expect($stored->status)
+        ->toBe(ReportExportRequest::STATUS_FAILED)
+        ->and($stored->storage_disk)->toBeNull()
+        ->and($stored->storage_path)->toBeNull()
+        ->and($stored->failure_message)
+        ->toBe('Report generation failed.');
+
+    expect(Storage::disk('local')->allFiles())
+        ->toBe([]);
+
+    $this->assertDatabaseMissing('audit_logs', [
+        'event' => 'reports.export.generated',
+        'auditable_id' => $export->id,
+    ]);
+});

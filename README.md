@@ -32,7 +32,7 @@ This project is developed incrementally as a learning and software development p
 - Prevent duplicate student numbers, including those belonging to archived students.
 - Export active student records as CSV files.
 - Export student records using the current search criteria.
-- Protect exported CSV values against spreadsheet formula injection.
+- Apply field-specific CSV formatting to mitigate spreadsheet formula interpretation.
 - Apply existing student authorization policies to import, template download, and export operations.
 - Display import summaries and row-level error messages.
 - Reuse the existing student database table without introducing additional database tables.
@@ -53,7 +53,11 @@ Optional columns:
 - `date_of_birth`
 - `status`
 
-CSV uploads are limited to 2 MB.
+CSV uploads are limited to 2,048 KiB and 5,000 non-empty logical records by default. Files must use supported UTF-8 encoding.
+
+Import results retain up to 100 detailed row errors, with a maximum of 512 UTF-8 bytes per retained error message. Total failure counts remain accurate when additional error details are omitted.
+
+These application-level limits are configurable through `config/student_csv.php` and remain subject to PHP and web server upload limits.
 
 ### Student Document Management
 
@@ -727,6 +731,74 @@ Authorization hardening adds 658 automated regression cases, bringing the report
 
 See [Application Security Documentation](docs/security.md) for architecture, regression coverage, and transaction and verification limitations.
 
+### Input Validation and File Security Hardening
+
+The application applies additional defensive validation, private file handling, resource consumption limits, spreadsheet export formatting, and type-safe form rendering while preserving existing academic workflows.
+
+**Request validation and data integrity**
+
+- Validate selected search parameters as nullable strings with a maximum length of 255 characters.
+- Reject incorrectly typed and oversized search input through Laravel validation.
+- Validate optional student promotion source enrollment identifiers as positive integers before form rendering.
+- Protect selected server-controlled record identifiers, timestamps, archive state, authentication attributes, document metadata, and report export metadata through mass assignment restrictions and explicit persistence rules.
+- Preserve existing authorization requirements and transactional business rules.
+
+**Student document security**
+
+- Validate permitted upload extensions, detected MIME types, and file sizes for PDF, JPG, JPEG, and PNG files.
+- Generate private storage filenames using server-controlled identifiers and extensions derived from detected MIME types.
+- Sanitize original filenames before persistence and attachment download.
+- Validate student-specific stored paths before download or deletion.
+- Preserve private storage and authorization boundaries.
+- Attempt to remove newly uploaded files when associated database operations fail.
+- Verify document content handling, metadata, and rollback behavior through regression tests.
+
+**Student CSV import security**
+
+- Accept supported UTF-8 CSV files with or without a byte order mark.
+- Reject unsupported encodings, embedded null bytes, duplicate headers, empty headers, and unsupported columns.
+- Enforce configurable file size and logical record count limits before persistence.
+- Preserve partial imports for valid records within accepted files.
+- Bound retained error counts and individual error message sizes without changing failure totals.
+- Avoid reproducing supplied student numbers and unsupported column names in duplicate-record and unsupported-header errors.
+
+**Default CSV resource limits**
+
+| Configuration key | Default | Purpose |
+|---|---:|---|
+| `max_file_size_kib` | 2048 | Maximum accepted file size in KiB |
+| `max_records` | 5000 | Maximum non-empty logical records |
+| `max_detailed_errors` | 100 | Maximum retained row error messages |
+| `max_error_message_bytes` | 512 | Maximum UTF-8 bytes per retained message |
+
+These limits are defined in `config/student_csv.php`.
+
+**Spreadsheet export security**
+
+- Apply field-specific CSV formatting to mitigate spreadsheet formula interpretation.
+- Preserve supported international telephone number representations through a compatibility exception, not a strict telephone number validator.
+- Retain explicit XLSX string binding and verify selected formula-like text, leading-zero identifiers, institution information, and multilingual content through workbook-level tests.
+
+**Private academic report file security**
+
+- Centralize file and directory construction through `ReportExportPath`.
+- Validate export identifiers, processing tokens, and permitted PDF/XLSX formats.
+- Reject inconsistent storage metadata during downloads.
+- Apply consistent path validation during generation, failure recovery, and cleanup.
+- Preserve generation attempt ownership, transactional completion, authorization checks, and unrelated private files.
+- Detect unsuccessful filesystem deletion operations during generation failure handling.
+
+**Untrusted content rendering**
+
+- Centralize scalar and selection-array restoration through `FormInput`.
+- Safely handle incorrectly typed previously submitted input while preserving valid scalar values, nested fields, selection arrays, and defaults.
+- Retain Blade's existing HTML escaping.
+- Resolve the verified HTTP 500 failures in student form rendering caused by malformed restored scalar input.
+
+The implementation adds 437 automated regression cases without introducing database migrations or application dependencies.
+
+See [Application Security Documentation](docs/security.md) for configuration, implementation details, and limitations.
+
 ## Role Permissions
 
 The following permissions apply to active accounts with supported roles and remain subject to resource ownership, record status, and business rules.
@@ -1276,6 +1348,50 @@ These suites contain 628 cases. Another 30 cases extend existing resource and se
 
 On **December 6, 2026**, the complete local suite was reported passing **1,789 tests**, with zero failures. See [Application Security Documentation](docs/security.md) for the verification scope and limitations.
 
+### Input Validation and File Security Regression Tests
+
+The implementation adds 437 regression cases to the previous application baseline of 1,789 tests.
+
+Dedicated regression suites cover:
+
+- `SearchInputValidationTest`
+- `MassAssignmentProtectionTest`
+- `StudentDocumentContentValidationTest`
+- `StudentDocumentPathTest`
+- `StudentDocumentFilenameTest`
+- `StudentCsvImportSecurityTest`
+- `StudentCsvExportSecurityTest`
+- `CsvCellFormatterTest`
+- `AcademicXlsxExportSecurityTest`
+- `ReportExportPathTest`
+- `UntrustedContentRenderingTest`
+
+Additional cases extend existing document management, student promotion, report request, generation, download, and cleanup suites.
+
+Run the complete regression suite:
+
+```bash
+php -d memory_limit=512M vendor/bin/pest
+```
+
+**Recorded local verification — December 9, 2026**
+
+| Verification | Result |
+|---|---|
+| Previous regression baseline | 1,789 tests |
+| Additional regression cases | 437 |
+| Complete regression suite | 2,226 passed |
+| Assertions | 8,097 |
+| Failed tests | 0 |
+| Execution duration | 178.84 seconds |
+| Laravel Pint | 341 files passed |
+| PHP version | 8.5.12 |
+| Automated test count increase | 24.43% |
+
+Composer validation, dependency security auditing, platform requirements, configuration caching, route caching, event caching, Blade compilation, and the Vite production build also passed during earlier implementation verification.
+
+These results represent local development verification, not source code coverage, production security certification, or exhaustive integration coverage.
+
 ### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
@@ -1408,7 +1524,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Continue application security improvements following authorization hardening, including input and file security, API security, security logging and privacy, automated dependency auditing, and production security configuration. Extend authentication and authorization regression coverage where needed.
+- Continue application security improvements following authorization and input/file security hardening: API security and token lifecycle review, security logging and privacy, automated dependency auditing and regression verification, and production security configuration. Extend authentication and authorization regression coverage where needed.
 - Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
 - Deployment preparation.
@@ -1522,13 +1638,15 @@ student-management-system/
 - Use attempt-scoped paths and conditional state transitions to protect asynchronous export state against stale workers.
 - Keep academic report exports non-public and avoid caching student PDF responses.
 - Record successful export metadata without copying private academic record contents into the audit log.
-- Treat user-controlled spreadsheet values as text to prevent formula injection.
+- Bind academic XLSX text explicitly as strings and apply field-specific CSV formatting to mitigate formula interpretation; CSV behavior varies by spreadsheet application.
 - Review authorization rules when adding new functionality.
 - Test security-sensitive changes before merging them into `main`.
 
 The application includes centralized HTTP security headers, configurable HTTPS-only HSTS, and optional report-only Content Security Policy support. Security headers complement existing authentication, authorization, private storage, and request validation controls.
 
 Authentication and session security is strengthened through versioned authentication state, database-backed session revocation, persistent credential rotation, layered web login rate limiting, and centralized sensitive response cache protection. Production session cookie and HTTPS configuration require environment-specific verification.
+
+Input and file security controls include bounded CSV processing, validated private document and report paths, filename sanitization, selected server-controlled attribute protection, and type-safe form restoration. Upload validation is not malware scanning, and canonical paths do not independently establish filesystem-level isolation.
 
 See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations.
 
@@ -1540,7 +1658,7 @@ Academic years and terms can be created and updated by active administrators and
 
 The application supports administrator-controlled teacher management, many-to-many relationships between academic classes and subjects, teacher assignments to class-subject combinations, weekly academic timetables with class/teacher overlap protection and read-only staff access, subject-based attendance recording, optional examination scheduling by term and time, class examination timetable views, student examination results, configurable grade calculation, a dashboard with academic and attendance summaries, and read-only academic reporting.
 
-Student records can be imported and exported using CSV files. The import functionality validates individual records, identifies duplicates, and reports row-level errors while allowing valid records to be imported. The export functionality supports active student records and current search criteria, with protection against spreadsheet formula injection.
+Student records can be imported and exported using CSV files. The import functionality validates individual records, identifies duplicates, and reports row-level errors while allowing valid records to be imported. The export functionality supports active student records and current search criteria, with field-specific formatting to mitigate spreadsheet formula interpretation.
 
 Student document management allows administrators and staff to upload, view, and download documents associated with student profiles according to their permissions. Supported formats include PDF, JPG, JPEG, and PNG, with a maximum upload size of 5 MB. Documents are stored using generated filenames in private storage. Document downloads enforce authentication and student ownership checks, while document deletion is restricted to administrators.
 
@@ -1593,6 +1711,12 @@ These results establish the local verification baseline for authentication and s
 Authorization security hardening strengthens account eligibility, policy enforcement, resource ownership regression coverage, and persisted administrator authorization for selected academic mutations.
 
 On **December 6, 2026**, the complete local Pest regression suite was reported passing **1,789 tests**, including 658 additional authorization regression cases, with zero failures. Final quality checks and dedicated CI compatibility verification remain separate from this local result. SQLite regression results do not establish exhaustive MySQL concurrency safety or production security certification.
+
+Input validation and file security hardening strengthens selected request validation, server-controlled attribute protection, private student document handling, CSV resource limits, spreadsheet export formatting, academic report file lifecycle validation, and type-safe Blade form restoration.
+
+On **December 9, 2026**, the complete local Pest regression suite passed **2,226 tests (8,097 assertions)** in 178.84 seconds using PHP 8.5.12, including 437 additional regression cases. Laravel Pint passed across 341 files. Composer validation, dependency security auditing (no advisories reported), platform requirements, configuration caching, route caching, event caching, Blade compilation, and the Vite production build also passed during earlier implementation verification.
+
+The implementation introduces no new database migrations or application dependencies. Dedicated CI verification for this feature and production infrastructure compatibility remain separate from the recorded local results.
 
 These results represent verified development and CI checkpoints. They do not constitute production deployment certification, exhaustive concurrency verification, or production workload benchmarking.
 

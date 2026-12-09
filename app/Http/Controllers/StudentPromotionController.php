@@ -16,7 +16,7 @@ use Illuminate\View\View;
 class StudentPromotionController extends Controller
 {
     /**
-     * Display promotion history.
+- Display promotion history.
      */
     public function index(): View
     {
@@ -38,11 +38,21 @@ class StudentPromotionController extends Controller
     }
 
     /**
-     * Display the individual promotion form.
+- Display the individual promotion form.
      */
     public function create(Request $request): View
     {
         Gate::authorize('create', StudentPromotion::class);
+
+        $validated = $request->validate([
+            'source_enrollment_id' => [
+                'nullable',
+                'integer',
+                'min:1',
+            ],
+        ]);
+
+        $selectedSourceId = $validated['source_enrollment_id'] ?? null;
 
         $sourceEnrollments = StudentEnrollment::query()
             ->with(['student', 'academicClass'])
@@ -67,10 +77,6 @@ class StudentPromotionController extends Controller
             ->orderBy('name')
             ->get();
 
-        $selectedSourceId = $request->query(
-            'source_enrollment_id'
-        );
-
         return view('student-promotions.create', compact(
             'sourceEnrollments',
             'academicClasses',
@@ -79,7 +85,7 @@ class StudentPromotionController extends Controller
     }
 
     /**
-     * Perform a promotion through the dedicated service.
+- Perform a promotion through the dedicated service.
      */
     public function store(
         StoreStudentPromotionRequest $request,
@@ -112,7 +118,7 @@ class StudentPromotionController extends Controller
     }
 
     /**
-     * Display an individual promotion record.
+- Display an individual promotion record.
      */
     public function show(StudentPromotion $studentPromotion): View
     {

@@ -37,12 +37,14 @@ class StudentCsvImporter
      * Import students from a CSV file.
      *
      * Valid rows are imported. Invalid and duplicate rows
-     * are skipped and returned in the errors collection.
+     * are skipped and counted, with a bounded collection
+     * of detailed row errors retained for user feedback.
      *
      * @return array{
      *     imported: int,
      *     failed: int,
      *     errors: array<int, string>,
+     *     omitted_errors: int,
      *     file_error: ?string
      * }
      */
@@ -57,13 +59,22 @@ class StudentCsvImporter
         }
 
         try {
+            $this->validateEncoding($handle);
+
             $headers = $this->readHeaders($handle);
+
+            $this->validateRecordCount($handle);
 
             $imported = 0;
             $failed = 0;
             $processedRows = 0;
             $errors = [];
             $rowNumber = 1;
+
+            $maximumDetailedErrors = max(
+                0,
+                (int) config('student_csv.max_detailed_errors')
+            );
 
             while (($row = fgetcsv($handle, null, ',', '"', '')) !== false) {
                 $rowNumber++;
@@ -77,7 +88,11 @@ class StudentCsvImporter
                 if (count($row) !== count($headers)) {
                     $failed++;
 
-                    $errors[] = "Row {$rowNumber}: The number of columns does not match the CSV header.";
+                    if (count($errors) < $maximumDetailedErrors) {
+                        $errors[] = $this->limitErrorMessage(
+                            "Row {$rowNumber}: The number of columns does not match the CSV header."
+                        );
+                    }
 
                     continue;
                 }
@@ -129,14 +144,12 @@ class StudentCsvImporter
                 if ($validator->fails()) {
                     $failed++;
 
-                    $messages = [];
-
-                    foreach ($validator->errors()->all() as $message) {
-                        $messages[] = $message;
+                    if (count($errors) < $maximumDetailedErrors) {
+                        $errors[] = $this->limitErrorMessage(
+                            "Row {$rowNumber}: "
+                            .implode(' ', $validator->errors()->all())
+                        );
                     }
-
-                    $errors[] = "Row {$rowNumber}: "
-                        .implode(' ', $messages);
 
                     continue;
                 }
@@ -157,9 +170,11 @@ class StudentCsvImporter
                 if ($duplicateExists) {
                     $failed++;
 
-                    $errors[] = "Row {$rowNumber}: Student number "
-                        .$validated['student_number']
-                        .' already exists, including archived records.';
+                    if (count($errors) < $maximumDetailedErrors) {
+                        $errors[] = $this->limitErrorMessage(
+                            "Row {$rowNumber}: Student number already exists, including archived records."
+                        );
+                    }
 
                     continue;
                 }
@@ -173,12 +188,135 @@ class StudentCsvImporter
                 'imported' => $imported,
                 'failed' => $failed,
                 'errors' => $errors,
+                'omitted_errors' => $failed - count($errors),
                 'file_error' => $processedRows === 0
                     ? 'The CSV file does not contain any student records.'
                     : null,
             ];
         } finally {
             fclose($handle);
+        }
+    }
+
+    /**
+     * Restrict a retained CSV error message to the configured byte limit.
+     */
+    private function limitErrorMessage(string $message): string
+    {
+        $maximumBytes = max(
+            0,
+            (int) config('student_csv.max_error_message_bytes')
+        );
+
+        if (strlen($message) <= $maximumBytes) {
+            return $message;
+        }
+
+        $suffix = '...';
+
+        if ($maximumBytes <= strlen($suffix)) {
+            return substr($suffix, 0, $maximumBytes);
+        }
+
+        return mb_strcut(
+            $message,
+            0,
+            $maximumBytes - strlen($suffix),
+            'UTF-8'
+        ).$suffix;
+    }
+
+    /**
+     * Validate the uploaded CSV encoding before processing records.
+     *
+     * @param  resource  $handle
+     */
+    private function validateEncoding($handle): void
+    {
+        $maximumSizeKib = (int) config(
+            'student_csv.max_file_size_kib'
+        );
+
+        $maximumSizeBytes = $maximumSizeKib * 1024;
+
+        $content = stream_get_contents(
+            $handle,
+            $maximumSizeBytes + 1
+        );
+
+        if ($content === false) {
+            throw ValidationException::withMessages([
+                'file' => 'The uploaded CSV file could not be read.',
+            ]);
+        }
+
+        if (strlen($content) > $maximumSizeBytes) {
+            throw ValidationException::withMessages([
+                'file' => "The CSV file must not exceed {$maximumSizeKib} KiB.",
+            ]);
+        }
+
+        if (
+            ! mb_check_encoding($content, 'UTF-8')
+            || str_contains($content, "\0")
+        ) {
+            throw ValidationException::withMessages([
+                'file' => 'The CSV file must contain valid UTF-8 text without null bytes.',
+            ]);
+        }
+
+        if (! rewind($handle)) {
+            throw ValidationException::withMessages([
+                'file' => 'The uploaded CSV file could not be processed.',
+            ]);
+        }
+    }
+
+    /**
+     * Validate the number of non-empty CSV records before persistence.
+     *
+     * @param  resource  $handle
+     */
+    private function validateRecordCount($handle): void
+    {
+        $maximumRecords = (int) config(
+            'student_csv.max_records'
+        );
+
+        $dataStartPosition = ftell($handle);
+
+        if ($dataStartPosition === false) {
+            throw ValidationException::withMessages([
+                'file' => 'The uploaded CSV file could not be processed.',
+            ]);
+        }
+
+        $recordCount = 0;
+
+        while (($row = fgetcsv($handle, null, ',', '"', '')) !== false) {
+            if ($this->isEmptyRow($row)) {
+                continue;
+            }
+
+            $recordCount++;
+
+            if ($recordCount > $maximumRecords) {
+                throw ValidationException::withMessages([
+                    'file' => "The CSV file must not contain more than {$maximumRecords} student records.",
+                ]);
+            }
+        }
+
+        if (! feof($handle)) {
+            throw ValidationException::withMessages([
+                'file' => 'The uploaded CSV file could not be read completely.',
+            ]);
+        }
+
+        if (fseek($handle, $dataStartPosition) !== 0) {
+            throw ValidationException::withMessages([
+                'file' => 'The uploaded CSV file could not be processed.',
+            ]);
         }
     }
 
@@ -231,8 +369,7 @@ class StudentCsvImporter
 
         if ($unknownColumns !== []) {
             throw ValidationException::withMessages([
-                'file' => 'Unsupported CSV columns: '
-                    .implode(', ', $unknownColumns),
+                'file' => 'The CSV header contains unsupported columns. Use the provided CSV template.',
             ]);
         }
 

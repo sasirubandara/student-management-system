@@ -78,7 +78,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name', $user->name) }}"
+                        value="{{ \App\Support\FormInput::scalar('name', $user->name) }}"
                         maxlength="255"
                         autocomplete="name"
                         required
@@ -109,7 +109,7 @@
                         type="email"
                         id="email"
                         name="email"
-                        value="{{ old('email', $user->email) }}"
+                        value="{{ \App\Support\FormInput::scalar('email', $user->email) }}"
                         maxlength="255"
                         autocomplete="email"
                         required

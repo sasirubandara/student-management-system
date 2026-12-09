@@ -41,7 +41,7 @@
                         type="text"
                         id="name"
                         name="name"
-                        value="{{ old('name', $subject->name) }}"
+                        value="{{ \App\Support\FormInput::scalar('name', $subject->name) }}"
                         maxlength="100"
                         required
                     >
@@ -61,7 +61,7 @@
                         type="text"
                         id="code"
                         name="code"
-                        value="{{ old('code', $subject->code) }}"
+                        value="{{ \App\Support\FormInput::scalar('code', $subject->code) }}"
                         maxlength="20"
                         required
                     >
@@ -82,7 +82,7 @@
                         name="description"
                         rows="4"
                         maxlength="5000"
-                    >{{ old('description', $subject->description) }}</textarea>
+                    >{{ \App\Support\FormInput::scalar('description', $subject->description) }}</textarea>
 
                     @error('description')
                         <p class="student-edit-form__error">{{ $message }}</p>
@@ -99,14 +99,14 @@
 
                         <option
                             value="active"
-                            @selected(old('status', $subject->status) === 'active')
+                            @selected(\App\Support\FormInput::scalar('status', $subject->status) === 'active')
                         >
                             Active
                         </option>
 
                         <option
                             value="inactive"
-                            @selected(old('status', $subject->status) === 'inactive')
+                            @selected(\App\Support\FormInput::scalar('status', $subject->status) === 'inactive')
                         >
                             Inactive
                         </option>

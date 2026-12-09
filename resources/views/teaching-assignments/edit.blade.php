@@ -63,7 +63,7 @@
                             <option
                                 value="{{ $teacher->id }}"
                                 @selected(
-                                    old('teacher_id', $teachingAssignment->teacher_id) == $teacher->id
+                                    \App\Support\FormInput::scalar('teacher_id', $teachingAssignment->teacher_id) == $teacher->id
                                 )
                             >
                                 {{ $teacher->teacher_number }} -
@@ -97,7 +97,7 @@
                             <option
                                 value="{{ $academicClass->id }}"
                                 @selected(
-                                    old('academic_class_id', $teachingAssignment->academic_class_id)
+                                    \App\Support\FormInput::scalar('academic_class_id', $teachingAssignment->academic_class_id)
                                     == $academicClass->id
                                 )
                             >
@@ -134,10 +134,10 @@
                                     value="{{ $subject->id }}"
                                     data-class-id="{{ $academicClass->id }}"
                                     @selected(
-                                        old('academic_class_id', $teachingAssignment->academic_class_id)
+                                        \App\Support\FormInput::scalar('academic_class_id', $teachingAssignment->academic_class_id)
                                             == $academicClass->id
                                         &&
-                                        old('subject_id', $teachingAssignment->subject_id)
+                                        \App\Support\FormInput::scalar('subject_id', $teachingAssignment->subject_id)
                                             == $subject->id
                                     )
                                 >

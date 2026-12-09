@@ -30,7 +30,7 @@
             <div class="student-edit-form__field">
                 <label for="year">Year identifier</label>
                 <input type="number" id="year" name="year"
-                       value="{{ old('year', $academicYear->year) }}" placeholder="e.g. 2027" min="2000" max="2100" step="1" required
+                       value="{{ \App\Support\FormInput::scalar('year', $academicYear->year) }}" placeholder="e.g. 2027" min="2000" max="2100" step="1" required
                        aria-invalid="@error('year') true @else false @enderror"
                        @error('year') aria-describedby="year-error" @enderror>
                 @error('year')
@@ -40,7 +40,7 @@
             <div class="student-edit-form__field">
                 <label for="name">Academic year name</label>
                 <input type="text" id="name" name="name"
-                       value="{{ old('name', $academicYear->name) }}" placeholder="e.g. Academic Year 2027/2028" maxlength="100" required
+                       value="{{ \App\Support\FormInput::scalar('name', $academicYear->name) }}" placeholder="e.g. Academic Year 2027/2028" maxlength="100" required
                        aria-invalid="@error('name') true @else false @enderror"
                        @error('name') aria-describedby="name-error" @enderror>
                 @error('name')
@@ -50,7 +50,7 @@
             <div class="student-edit-form__field">
                 <label for="start_date">Start date</label>
                 <input type="date" id="start_date" name="start_date"
-                       value="{{ old('start_date', $academicYear->start_date->format('Y-m-d')) }}"  required
+                       value="{{ \App\Support\FormInput::scalar('start_date', $academicYear->start_date->format('Y-m-d')) }}"  required
                        aria-invalid="@error('start_date') true @else false @enderror"
                        @error('start_date') aria-describedby="start_date-error" @enderror>
                 @error('start_date')
@@ -60,7 +60,7 @@
             <div class="student-edit-form__field">
                 <label for="end_date">End date</label>
                 <input type="date" id="end_date" name="end_date"
-                       value="{{ old('end_date', $academicYear->end_date->format('Y-m-d')) }}"  required
+                       value="{{ \App\Support\FormInput::scalar('end_date', $academicYear->end_date->format('Y-m-d')) }}"  required
                        aria-invalid="@error('end_date') true @else false @enderror"
                        @error('end_date') aria-describedby="end_date-error" @enderror>
                 @error('end_date')

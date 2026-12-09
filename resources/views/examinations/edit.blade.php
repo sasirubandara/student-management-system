@@ -62,7 +62,7 @@
                         <option
                             value="{{ $assignment->id }}"
                             @selected(
-                                old(
+                                \App\Support\FormInput::scalar(
                                     'teaching_assignment_id',
                                     $examination->teaching_assignment_id
                                 ) == $assignment->id
@@ -88,7 +88,7 @@
                     type="text"
                     id="title"
                     name="title"
-                    value="{{ old('title', $examination->title) }}"
+                    value="{{ \App\Support\FormInput::scalar('title', $examination->title) }}"
                     maxlength="150"
                     required
                 >
@@ -102,7 +102,7 @@
                         <option
                             value="{{ $type }}"
                             @selected(
-                                old('exam_type', $examination->exam_type) === $type
+                                \App\Support\FormInput::scalar('exam_type', $examination->exam_type) === $type
                             )
                         >
                             {{ ucwords(str_replace('_', ' ', $type)) }}
@@ -118,7 +118,7 @@
                     type="date"
                     id="exam_date"
                     name="exam_date"
-                    value="{{ old(
+                    value="{{ \App\Support\FormInput::scalar(
                         'exam_date',
                         $examination->exam_date->format('Y-m-d')
                     ) }}"
@@ -137,7 +137,7 @@
                 >
                     <option
                         value=""
-                        @selected(old('academic_term_id', $examination->academic_term_id) === null)
+                        @selected(\App\Support\FormInput::scalar('academic_term_id', $examination->academic_term_id) === null)
                     >
                         Not scheduled to a term
                     </option>
@@ -146,7 +146,7 @@
                         <option
                             value="{{ $term->id }}"
                             @selected(
-                                old(
+                                \App\Support\FormInput::scalar(
                                     'academic_term_id',
                                     $examination->academic_term_id
                                 ) == $term->id
@@ -172,7 +172,7 @@
                     type="time"
                     id="start_time"
                     name="start_time"
-                    value="{{ old(
+                    value="{{ \App\Support\FormInput::scalar(
                         'start_time',
                         $examination->start_time === null
                             ? ''
@@ -191,7 +191,7 @@
                     type="time"
                     id="end_time"
                     name="end_time"
-                    value="{{ old(
+                    value="{{ \App\Support\FormInput::scalar(
                         'end_time',
                         $examination->end_time === null
                             ? ''
@@ -214,7 +214,7 @@
                     type="number"
                     id="maximum_marks"
                     name="maximum_marks"
-                    value="{{ old('maximum_marks', $examination->maximum_marks) }}"
+                    value="{{ \App\Support\FormInput::scalar('maximum_marks', $examination->maximum_marks) }}"
                     min="0.01"
                     max="999999.99"
                     step="0.01"
@@ -229,7 +229,7 @@
                     type="number"
                     id="pass_marks"
                     name="pass_marks"
-                    value="{{ old(
+                    value="{{ \App\Support\FormInput::scalar(
                         'pass_marks',
                         $examination->pass_marks
                     ) }}"
@@ -247,7 +247,7 @@
                     name="description"
                     rows="4"
                     maxlength="5000"
-                >{{ old('description', $examination->description) }}</textarea>
+                >{{ \App\Support\FormInput::scalar('description', $examination->description) }}</textarea>
             </div>
 
             @if ($examination->results_count > 0)

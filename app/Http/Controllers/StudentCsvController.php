@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Student;
 use App\Services\AuditLogger;
+use App\Services\Exports\CsvCellFormatter;
 use App\Services\StudentCsvImporter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -38,8 +39,9 @@ class StudentCsvController extends Controller
             'file' => [
                 'required',
                 'file',
+                'extensions:csv',
                 'mimes:csv,txt',
-                'max:2048',
+                'max:'.config('student_csv.max_file_size_kib'),
             ],
         ]);
 
@@ -80,11 +82,16 @@ class StudentCsvController extends Controller
      */
     public function export(
         Request $request,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        CsvCellFormatter $formatter
     ): StreamedResponse {
         Gate::authorize('viewAny', Student::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $students = Student::query()
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -114,7 +121,7 @@ class StudentCsvController extends Controller
         $filename = 'students-'.now()->format('Y-m-d-His').'.csv';
 
         return response()->streamDownload(
-            function () use ($students): void {
+            function () use ($students, $formatter): void {
                 $output = fopen('php://output', 'w');
 
                 if ($output === false) {
@@ -138,20 +145,23 @@ class StudentCsvController extends Controller
                     'status',
                 ], ',', '"', '');
 
-                $students->chunk(500, function ($records) use ($output): void {
-                    foreach ($records as $student) {
-                        fputcsv($output, [
-                            $this->safeCsvCell($student->student_number),
-                            $this->safeCsvCell($student->first_name),
-                            $this->safeCsvCell($student->last_name),
-                            $this->safeCsvCell($student->email),
-                            $this->safeCsvCell($student->phone),
-                            $this->safeCsvCell($student->date_of_birth),
-                            $this->safeCsvCell($student->enrollment_date),
-                            $this->safeCsvCell($student->status),
-                        ], ',', '"', '');
+                $students->chunk(
+                    500,
+                    function ($records) use ($output, $formatter): void {
+                        foreach ($records as $student) {
+                            fputcsv($output, [
+                                $formatter->text($student->student_number),
+                                $formatter->text($student->first_name),
+                                $formatter->text($student->last_name),
+                                $formatter->text($student->email),
+                                $formatter->phone($student->phone),
+                                $formatter->text($student->date_of_birth),
+                                $formatter->text($student->enrollment_date),
+                                $formatter->text($student->status),
+                            ], ',', '"', '');
+                        }
                     }
-                });
+                );
 
                 fclose($output);
             },
@@ -204,41 +214,5 @@ class StudentCsvController extends Controller
                 'Cache-Control' => 'no-store, no-cache, must-revalidate',
             ]
         );
-    }
-
-    /**
-     * Protect exported text from spreadsheet formula injection.
-     */
-    private function safeCsvCell(mixed $value): string
-    {
-        $value = (string) ($value ?? '');
-
-        $trimmed = ltrim($value, " \t\n\r\0\x0B");
-
-        if (
-            preg_match('/^[\x00-\x20]*[=+\-@]/u', $value) === 1
-        ) {
-            /*
-             * Preserve ordinary phone numbers such as +94771234567.
-             */
-            $isPhoneNumber = preg_match(
-                '/^\+[\d\s().-]+$/D',
-                $trimmed
-            ) === 1;
-
-            /*
-             * Preserve ordinary negative numeric values.
-             */
-            $isNegativeNumber = preg_match(
-                '/^-\d+(?:\.\d+)?$/D',
-                $trimmed
-            ) === 1;
-
-            if (! $isPhoneNumber && ! $isNegativeNumber) {
-                return "'".$value;
-            }
-        }
-
-        return $value;
     }
 }

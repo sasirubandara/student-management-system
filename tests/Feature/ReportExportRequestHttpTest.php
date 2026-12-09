@@ -5,6 +5,7 @@ use App\Models\ReportExportRequest;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 
 beforeEach(function (): void {
     Queue::fake();
@@ -217,3 +218,122 @@ it('does not accept client-controlled storage metadata', function (): void {
         ->and($export->storage_disk)->toBeNull()
         ->and($export->storage_path)->toBeNull();
 });
+
+it('initializes report processing metadata independently of client attributes', function (
+    string $reportType,
+    string $format
+): void {
+    $staff = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+    ]);
+
+    $suppliedUuid = (string) Str::uuid();
+
+    $payload = [
+        'report_type' => $reportType,
+        'format' => $format,
+
+        // Application and worker-controlled attributes.
+        'uuid' => $suppliedUuid,
+        'processing_token' => (string) Str::uuid(),
+        'failure_message' => 'Synthetic failure message',
+        'started_at' => '2020-01-01 00:00:00',
+        'completed_at' => '2020-01-01 00:00:00',
+        'expires_at' => '2030-01-01 00:00:00',
+        'created_at' => '2020-01-01 00:00:00',
+        'updated_at' => '2020-01-01 00:00:00',
+    ];
+
+    $expectedFilters = [];
+
+    if ($reportType === ReportExportRequest::REPORT_STUDENT) {
+        $student = Student::factory()->create();
+
+        $payload['student_id'] = $student->getKey();
+
+        $expectedFilters = [
+            'student_id' => $student->getKey(),
+        ];
+    }
+
+    $response = $this->actingAs($staff)
+        ->postJson(
+            route('reports.exports.store'),
+            $payload
+        )
+        ->assertCreated()
+        ->assertJsonPath(
+            'data.status',
+            ReportExportRequest::STATUS_PENDING
+        );
+
+    $export = ReportExportRequest::query()
+        ->where('uuid', $response->json('data.uuid'))
+        ->sole();
+
+    expect(Str::isUuid($export->uuid))
+        ->toBeTrue();
+
+    expect($export->uuid)
+        ->not->toBe($suppliedUuid);
+
+    expect($export->requested_by)
+        ->toBe($staff->getKey());
+
+    expect($export->report_type)
+        ->toBe($reportType);
+
+    expect($export->format)
+        ->toBe($format);
+
+    expect($export->filters)
+        ->toBe($expectedFilters);
+
+    expect($export->processing_token)
+        ->toBeNull();
+
+    expect($export->failure_message)
+        ->toBeNull();
+
+    expect($export->started_at)
+        ->toBeNull();
+
+    expect($export->completed_at)
+        ->toBeNull();
+
+    expect($export->expires_at)
+        ->toBeNull();
+
+    expect($export->storage_disk)
+        ->toBeNull();
+
+    expect($export->storage_path)
+        ->toBeNull();
+
+    expect($export->created_at->toDateString())
+        ->toBe(now()->toDateString());
+
+    expect($export->updated_at->toDateString())
+        ->toBe(now()->toDateString());
+
+    Queue::assertPushed(
+        GenerateReportExport::class,
+        fn (GenerateReportExport $job): bool => $job->exportRequestId === $export->getKey()
+    );
+
+    Queue::assertPushed(GenerateReportExport::class, 1);
+
+    $this->assertDatabaseHas('audit_logs', [
+        'event' => 'reports.export.requested',
+        'user_id' => $staff->getKey(),
+        'auditable_id' => $export->getKey(),
+    ]);
+})->with([
+    'student PDF' => ['student', 'pdf'],
+    'student Excel' => ['student', 'xlsx'],
+    'attendance PDF' => ['attendance', 'pdf'],
+    'attendance Excel' => ['attendance', 'xlsx'],
+    'examination PDF' => ['examination', 'pdf'],
+    'examination Excel' => ['examination', 'xlsx'],
+]);

@@ -92,7 +92,7 @@
                         type="date"
                         id="enrollment_date"
                         name="enrollment_date"
-                        value="{{ old(
+                        value="{{ \App\Support\FormInput::scalar(
                             'enrollment_date',
                             $studentEnrollment->enrollment_date->format('Y-m-d')
                         ) }}"
@@ -116,21 +116,21 @@
 
                         <option
                             value="active"
-                            @selected(old('status', $studentEnrollment->status) === 'active')
+                            @selected(\App\Support\FormInput::scalar('status', $studentEnrollment->status) === 'active')
                         >
                             Active
                         </option>
 
                         <option
                             value="completed"
-                            @selected(old('status', $studentEnrollment->status) === 'completed')
+                            @selected(\App\Support\FormInput::scalar('status', $studentEnrollment->status) === 'completed')
                         >
                             Completed
                         </option>
 
                         <option
                             value="withdrawn"
-                            @selected(old('status', $studentEnrollment->status) === 'withdrawn')
+                            @selected(\App\Support\FormInput::scalar('status', $studentEnrollment->status) === 'withdrawn')
                         >
                             Withdrawn
                         </option>
@@ -158,7 +158,7 @@
                     rows="5"
                     maxlength="5000"
                     placeholder="Enter additional enrollment information..."
-                >{{ old('notes', $studentEnrollment->notes) }}</textarea>
+                >{{ \App\Support\FormInput::scalar('notes', $studentEnrollment->notes) }}</textarea>
 
                 @error('notes')
                     <span class="field-error">{{ $message }}</span>

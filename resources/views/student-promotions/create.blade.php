@@ -65,6 +65,18 @@
                             Current Enrollment
                         </label>
 
+                        @php
+                            $sourceSelection = \App\Support\FormInput::scalar(
+                                'source_enrollment_id',
+                                $selectedSourceId
+                            );
+
+                            $sourceSelection = is_string($sourceSelection)
+                                || is_int($sourceSelection)
+                                    ? (string) $sourceSelection
+                                    : '';
+                        @endphp
+
                         <select
                             id="source_enrollment_id"
                             name="source_enrollment_id"
@@ -75,12 +87,7 @@
                             @foreach ($sourceEnrollments as $enrollment)
                                 <option
                                     value="{{ $enrollment->id }}"
-                                    @selected(
-                                        (string) old(
-                                            'source_enrollment_id',
-                                            $selectedSourceId
-                                        ) === (string) $enrollment->id
-                                    )
+                                    @selected($sourceSelection === (string) $enrollment->id)
                                 >
                                     {{ $enrollment->student?->student_number }}
                                     -
@@ -116,7 +123,7 @@
                                 <option
                                     value="{{ $academicClass->id }}"
                                     @selected(
-                                        old('destination_class_id') ==
+                                        \App\Support\FormInput::scalar('destination_class_id') ==
                                         $academicClass->id
                                     )
                                 >
@@ -147,14 +154,14 @@
 
                             <option
                                 value="advanced"
-                                @selected(old('promotion_type') === 'advanced')
+                                @selected(\App\Support\FormInput::scalar('promotion_type') === 'advanced')
                             >
                                 Advanced to Next Grade
                             </option>
 
                             <option
                                 value="repeated"
-                                @selected(old('promotion_type') === 'repeated')
+                                @selected(\App\Support\FormInput::scalar('promotion_type') === 'repeated')
                             >
                                 Repeat Current Grade
                             </option>
@@ -174,7 +181,7 @@
                             type="date"
                             id="promotion_date"
                             name="promotion_date"
-                            value="{{ old('promotion_date') }}"
+                            value="{{ \App\Support\FormInput::scalar('promotion_date') }}"
                             required
                         >
 
@@ -199,7 +206,7 @@
                             rows="4"
                             maxlength="5000"
                             placeholder="Optional progression explanation..."
-                        >{{ old('notes') }}</textarea>
+                        >{{ \App\Support\FormInput::scalar('notes') }}</textarea>
 
                         @error('notes')
                             <p class="student-edit-form__error">

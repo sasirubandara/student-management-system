@@ -179,3 +179,104 @@ it('retries cleanup of previously expired requests', function (): void {
 
     Storage::disk('local')->assertMissing($path);
 });
+
+it('limits private file cleanup to the validated export directory', function (): void {
+    Storage::fake('local');
+
+    $expired = makeCleanupTestExport([
+        'status' => ReportExportRequest::STATUS_EXPIRED,
+        'expires_at' => now()->subDay(),
+    ]);
+
+    $active = makeCleanupTestExport([
+        'status' => ReportExportRequest::STATUS_COMPLETED,
+        'expires_at' => now()->addDay(),
+    ]);
+
+    $expiredPath = cleanupTestPath($expired);
+    $activePath = cleanupTestPath($active);
+
+    $previousAttemptPath = 'report-exports/'
+        .$expired->uuid
+        .'/'
+        .Str::uuid()
+        .'/report.pdf';
+
+    $unrelatedPath = 'unrelated/example.txt';
+
+    $disk = Storage::disk('local');
+
+    $disk->put($expiredPath, 'Expired report');
+    $disk->put($previousAttemptPath, 'Previous attempt');
+    $disk->put($activePath, 'Active report');
+    $disk->put($unrelatedPath, 'Unrelated file');
+
+    $expired->update([
+        'storage_disk' => 'local',
+        'storage_path' => $activePath,
+    ]);
+
+    $active->update([
+        'storage_disk' => 'local',
+        'storage_path' => $activePath,
+    ]);
+
+    $this->artisan('reports:cleanup-exports', [
+        '--execute' => true,
+    ])->assertExitCode(0);
+
+    $disk->assertMissing($expiredPath);
+    $disk->assertMissing($previousAttemptPath);
+
+    $disk->assertExists($activePath);
+    $disk->assertExists($unrelatedPath);
+
+    expect($disk->get($activePath))
+        ->toBe('Active report');
+
+    expect($disk->get($unrelatedPath))
+        ->toBe('Unrelated file');
+
+    expect($expired->fresh()->storage_path)
+        ->toBeNull();
+
+    expect($expired->fresh()->storage_disk)
+        ->toBeNull();
+
+    expect($active->fresh()->storage_path)
+        ->toBe($activePath);
+
+    expect($active->fresh()->status)
+        ->toBe(ReportExportRequest::STATUS_COMPLETED);
+});
+
+it('refuses cleanup for invalid persisted export identifiers', function (): void {
+    Storage::fake('local');
+
+    $export = makeCleanupTestExport([
+        'status' => ReportExportRequest::STATUS_FAILED,
+    ]);
+
+    $export->forceFill([
+        'uuid' => 'invalid-export-identifier',
+    ])->save();
+
+    $path = 'unrelated/example.txt';
+
+    Storage::disk('local')->put(
+        $path,
+        'Unrelated private content'
+    );
+
+    $this->artisan('reports:cleanup-exports', [
+        '--execute' => true,
+    ])->assertExitCode(1);
+
+    Storage::disk('local')->assertExists($path);
+
+    expect(Storage::disk('local')->get($path))
+        ->toBe('Unrelated private content');
+
+    expect($export->fresh()->status)
+        ->toBe(ReportExportRequest::STATUS_FAILED);
+});

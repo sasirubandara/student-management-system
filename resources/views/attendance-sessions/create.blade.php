@@ -75,7 +75,7 @@
                             @foreach ($teachingAssignments as $assignment)
                                 <option
                                     value="{{ $assignment->id }}"
-                                    @selected(old('teaching_assignment_id') == $assignment->id)
+                                    @selected(\App\Support\FormInput::scalar('teaching_assignment_id') == $assignment->id)
                                 >
                                     {{ $assignment->teacher->teacher_number }}
                                     -
@@ -106,7 +106,7 @@
                             type="date"
                             id="attendance_date"
                             name="attendance_date"
-                            value="{{ old('attendance_date', now()->toDateString()) }}"
+                            value="{{ \App\Support\FormInput::scalar('attendance_date', now()->toDateString()) }}"
                             max="{{ now()->toDateString() }}"
                             required
                         >

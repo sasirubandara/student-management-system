@@ -21,13 +21,17 @@ use Illuminate\View\View;
 class AcademicClassController extends Controller
 {
     /**
-     * Display academic classes with optional search.
+- Display academic classes with optional search.
      */
     public function index(Request $request): View
     {
         Gate::authorize('viewAny', AcademicClass::class);
 
-        $search = trim((string) $request->query('search', ''));
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $search = trim($validated['search'] ?? '');
 
         $academicClasses = AcademicClass::query()
             ->when($search !== '', function (Builder $query) use ($search): void {
@@ -49,7 +53,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Display the class creation form.
+- Display the class creation form.
      */
     public function create(): View
     {
@@ -63,7 +67,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Store a newly created class.
+- Store a newly created class.
      */
     public function store(
         Request $request,
@@ -127,7 +131,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Display an individual class and its assigned subjects.
+- Display an individual class and its assigned subjects.
      */
     public function show(AcademicClass $academicClass): View
     {
@@ -158,7 +162,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Display the class editing form.
+- Display the class editing form.
      */
     public function edit(AcademicClass $academicClass): View
     {
@@ -175,7 +179,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Update an existing class.
+- Update an existing class.
      */
     public function update(
         Request $request,
@@ -344,7 +348,7 @@ class AcademicClassController extends Controller
     }
 
     /**
-     * Soft-delete an academic class.
+- Soft-delete an academic class.
      */
     public function destroy(
         AcademicClass $academicClass,

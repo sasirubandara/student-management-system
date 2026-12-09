@@ -88,7 +88,7 @@
                             type="text"
                             id="title"
                             name="title"
-                            value="{{ old('title') }}"
+                            value="{{ \App\Support\FormInput::scalar('title') }}"
                             maxlength="150"
                             required
                         >
@@ -106,28 +106,28 @@
 
                             <option
                                 value="academic"
-                                @selected(old('category') === 'academic')
+                                @selected(\App\Support\FormInput::scalar('category') === 'academic')
                             >
                                 Academic
                             </option>
 
                             <option
                                 value="identification"
-                                @selected(old('category') === 'identification')
+                                @selected(\App\Support\FormInput::scalar('category') === 'identification')
                             >
                                 Identification
                             </option>
 
                             <option
                                 value="consent"
-                                @selected(old('category') === 'consent')
+                                @selected(\App\Support\FormInput::scalar('category') === 'consent')
                             >
                                 Consent
                             </option>
 
                             <option
                                 value="other"
-                                @selected(old('category') === 'other')
+                                @selected(\App\Support\FormInput::scalar('category') === 'other')
                             >
                                 Other
                             </option>
@@ -142,7 +142,7 @@
                             name="description"
                             rows="3"
                             maxlength="2000"
-                        >{{ old('description') }}</textarea>
+                        >{{ \App\Support\FormInput::scalar('description') }}</textarea>
                     </div>
 
                     <div class="form-group">

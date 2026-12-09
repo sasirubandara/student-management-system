@@ -58,7 +58,7 @@
                         @foreach ($teachers as $teacher)
                             <option
                                 value="{{ $teacher->id }}"
-                                @selected(old('teacher_id') == $teacher->id)
+                                @selected(\App\Support\FormInput::scalar('teacher_id') == $teacher->id)
                             >
                                 {{ $teacher->teacher_number }} -
                                 {{ $teacher->first_name }}
@@ -88,7 +88,7 @@
                         @foreach ($academicClasses as $academicClass)
                             <option
                                 value="{{ $academicClass->id }}"
-                                @selected(old('academic_class_id') == $academicClass->id)
+                                @selected(\App\Support\FormInput::scalar('academic_class_id') == $academicClass->id)
                             >
                                 {{ $academicClass->name }}
                                 ({{ $academicClass->code }})
@@ -121,8 +121,8 @@
                                     value="{{ $subject->id }}"
                                     data-class-id="{{ $academicClass->id }}"
                                     @selected(
-                                        old('academic_class_id') == $academicClass->id
-                                        && old('subject_id') == $subject->id
+                                        \App\Support\FormInput::scalar('academic_class_id') == $academicClass->id
+                                        && \App\Support\FormInput::scalar('subject_id') == $subject->id
                                     )
                                 >
                                     {{ $subject->name }}
