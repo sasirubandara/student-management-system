@@ -11,7 +11,7 @@ Route::prefix('v1')
     ->name('api.v1.')
     ->group(function (): void {
         Route::post('/auth/token', [AuthTokenController::class, 'store'])
-            ->middleware('throttle:5,1')
+            ->middleware('throttle:api-token')
             ->name('auth.token');
 
         Route::middleware(['auth:sanctum', 'api.active'])
