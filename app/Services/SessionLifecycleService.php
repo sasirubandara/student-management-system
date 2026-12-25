@@ -9,8 +9,8 @@ use Illuminate\Support\Str;
 class SessionLifecycleService
 {
     /**
-     * Advance the account's authentication state and rotate
-     * its persistent authentication credential.
+     * Advance the account's authentication state, rotate its
+     * remember token and revoke all personal access tokens.
      *
      * The caller must hold the user record lock within
      * the surrounding security lifecycle transaction.
@@ -22,6 +22,8 @@ class SessionLifecycleService
         ]);
 
         $this->rotateRememberToken($user);
+
+        $this->revokeApiTokens($user);
     }
 
     /**
@@ -34,6 +36,14 @@ class SessionLifecycleService
         );
 
         $user->save();
+    }
+
+    /**
+     * Revoke all personal access tokens belonging to the user.
+     */
+    public function revokeApiTokens(User $user): int
+    {
+        return $user->tokens()->delete();
     }
 
     /**

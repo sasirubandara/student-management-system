@@ -294,7 +294,7 @@ On an isolated local **MySQL 8.0 / InnoDB** database, independent PHP workers ve
 
 The dedicated MySQL Scheduling Integration workflow now provides automated regression coverage for independent row-lock contention, overlapping lessons for the same class, and overlapping lessons involving the same teacher across different classes. The tests verify distinct database connections, committed timetable entries, rejected conflicts, and matching audit events.
 
-See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md) for the test architecture, reproduction instructions, verified scenarios, and limitations.
+See [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md) for the test architecture, reproduction instructions, scenarios and limitations.
 
 ### Attendance Management
 
@@ -627,11 +627,14 @@ Audit entries retain their activity history when an associated user account or a
 
 ### REST API and Secure Token Authentication
 
-The application provides a **versioned, read-only JSON REST API** at `/api/v1`, using Laravel Sanctum personal access tokens. It is intended for authenticated academic directory access, not public registration or unrestricted data access.
+The **read-only academic API** at `/api/v1` serves four directories to active administrators and staff. Laravel Sanctum authenticates each request with a personal access token.
 
-- Issue seven-day personal access tokens to **active administrator and staff** accounts after credential verification; rate-limit token issuance to five requests per minute.
+- Check the password, then lock the account and verify its security state again before issuing a seven-day `read` token.
+- Limit token requests to five per minute per IP and ten per ten minutes per email/IP pair. Web login uses separate counters.
+- Revoke all of an account's tokens when its password changes or an administrator deactivates it. Reactivation requires fresh credentials.
+- Send `Cache-Control: private, no-store` on API v1 successes and errors.
 - Authenticate API calls with a bearer token, independently of the browser's session-based login.
-- Retrieve approved account information and revoke the current token without invalidating other tokens.
+- Retrieve approved account information and revoke the current token independently of other tokens.
 - Require an active, eligible account and the token's `read` ability for academic directory endpoints, alongside the existing resource policies.
 - Provide paginated, read-only directories for students, teachers, academic classes, and subjects.
 - Support validated `search`, `status`, `page`, and `per_page` parameters; academic classes additionally support `academic_year` filtering.
@@ -651,7 +654,7 @@ The application provides a **versioned, read-only JSON REST API** at `/api/v1`, 
 | `GET` | `/api/v1/academic-classes` | List academic classes |
 | `GET` | `/api/v1/subjects` | List subjects |
 
-For request bodies, response fields, query parameters, and safe local-development examples, see [REST API Documentation](docs/rest-api.md).
+For client examples, retry guidance and response fields, see the [REST API guide](docs/rest-api.md). The [security guide](docs/security.md#api-token-lifecycle) explains account locking, rollback and daily cleanup. Deployments must run the Laravel scheduler for cleanup to occur.
 
 ### Authentication and Authorization
 
@@ -1055,6 +1058,10 @@ The initial settings record uses the default institution name, current calendar 
 
 The project uses Pest for automated unit and feature testing.
 
+**API security regression results · December 25, 2026**
+
+[Issue #77](https://github.com/sasirubandara/student-management-system/issues/77) expanded the API suite from 63 to **177 passing tests**. The full local suite passed **2,340 tests with 9,547 assertions** in 212.80 seconds on Laravel 13.49.0 after the dependency updates. Pint passed across 350 files, and Composer and npm reported no known advisories. See the [verification details](docs/security.md#api-security-verification) for the scope of each run.
+
 Run the complete test suite with the locally verified memory allowance:
 
 ```bash
@@ -1072,10 +1079,10 @@ php artisan test tests/Feature/UserManagementTest.php
 Run the REST API authentication and academic directory tests:
 
 ```bash
-php artisan test tests/Feature/Api/V1
+php -d memory_limit=512M vendor/bin/pest tests/Feature/Api/V1
 ```
 
-These tests cover token issuance and revocation, account eligibility, token abilities, API-only authentication, response-field restrictions, validated filtering and pagination, and rejection of unsupported academic write requests. The completed REST API feature includes 63 automated tests, covering the additional account-role eligibility checks. The historical post-API regression suite passed 866 tests (3,069 assertions) on November 29, 2026.
+The API suite exercises credential validation, token ownership, revocation and rollback, independent rate limits, directory permissions, response fields, expiry, pruning and HTTP caching. The [MySQL integration workflow](docs/mysql-scheduling-integration.md#token-issuance-and-password-changes) separately exercises password changes and token issuance on competing connections.
 
 Run the student enrollment feature tests:
 
@@ -1524,7 +1531,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Continue application security improvements following authorization and input/file security hardening: API security and token lifecycle review, security logging and privacy, automated dependency auditing and regression verification, and production security configuration. Extend authentication and authorization regression coverage where needed.
+- Continue security logging and privacy improvements, automated dependency auditing, regression verification and production configuration checks.
 - Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
 - Deployment preparation.
@@ -1607,7 +1614,7 @@ student-management-system/
 - Never commit passwords, API tokens, database credentials, or other environment secrets.
 - Require active administrator or staff accounts for API token issuance and continued token use.
 - Require authenticated bearer tokens with the `read` ability and existing resource policy authorization for API directories.
-- Expire API tokens after seven days, support revocation, and limit token issuance requests.
+- Reject API-issued tokens at their seven-day expiry. Run the Laravel scheduler to prune records expired for more than 24 hours.
 - Restrict REST API responses to explicitly approved fields; do not expose student or teacher contact information in directory responses.
 - Use HTTPS for production API traffic; keep actual bearer tokens out of repository examples and logs.
 - Use strong passwords for administrator accounts.
@@ -1680,7 +1687,7 @@ Advanced search and filtering, dashboard analytics, and the enhanced Notificatio
 
 The application settings module provides administrator-controlled institution information, academic defaults, and localization preferences. Registered academic calendar years appear as suggestions while the saved setting remains numeric. Settings updates are validated, cached, and audited. Configured branding is reflected in the authenticated navigation and academic report exports, a configured academic year is preselected in new class forms only when registered, and notification and report timestamps use the selected display preferences.
 
-The REST API offers read-only, paginated academic directories and token-management endpoints under `/api/v1`. Active administrators and staff can obtain seven-day Sanctum tokens; directory access requires an eligible account, the `read` token ability, and existing resource policies. API Resources expose only approved fields. The earlier REST API regression run completed 866 tests and 3,069 assertions on November 29, 2026.
+[Issue #77](https://github.com/sasirubandara/student-management-system/issues/77) extends the API introduced in PR #56 with transactional token issuance, account-level revocation, stricter expiry checks and independent web and API rate limits.
 
 The asynchronous report export backend supports request creation, queued PDF/XLSX generation, processing-state tracking, authorization-controlled private downloads, recovery commands, and configurable DomPDF/Chromium PDF rendering. The backend (Issue #59) and user-facing Export Center (Issue #60) are implemented. Dedicated Linux integration verification was merged through PR #64, closing Issue #62. Existing synchronous report downloads remain available. See the [Export Center guide](docs/report-export-center.md).
 

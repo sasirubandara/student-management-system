@@ -124,12 +124,19 @@ class SecurityHeaders
     }
 
     /**
-     * Prevent HTTP caching of sensitive web application responses.
+     * Prevent HTTP caching of sensitive web and API responses.
      */
     private function applySensitiveResponseCachePolicy(
         Request $request,
         Response $response
     ): void {
+        // Routing errors can reach the exception responder without a matched route.
+        if ($request->is('api/v1', 'api/v1/*')) {
+            $response->headers->set('Cache-Control', 'private, no-store');
+
+            return;
+        }
+
         $route = $request->route();
 
         if (! $route instanceof Route) {

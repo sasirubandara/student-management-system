@@ -7,6 +7,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -23,6 +25,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Preserve Sanctum's checks and close the exact expiration boundary.
+        Sanctum::authenticateAccessTokensUsing(
+            static fn (PersonalAccessToken $token, bool $isValid): bool => $isValid
+                && ($token->expires_at === null || $token->expires_at->isFuture())
+        );
+
         RateLimiter::for('login', function (Request $request): array {
             $email = $request->input('email');
 
@@ -41,6 +49,25 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinutes(10, 10)
                     ->by('login-account-ip:'.$accountKey.':'.$ip),
             ];
+        });
+
+        RateLimiter::for('api-token', function (Request $request): array {
+            $ip = $request->ip() ?? 'unknown';
+            $limits = [
+                Limit::perMinute(5)->by('api-token-ip:'.$ip),
+            ];
+
+            $email = $request->input('email');
+
+            // Malformed identifiers still consume the IP quota.
+            if (is_string($email) && trim($email) !== '' && Str::length($email) <= 255) {
+                $accountKey = hash('sha256', Str::lower(trim($email)));
+
+                $limits[] = Limit::perMinutes(10, 10)
+                    ->by('api-token-account-ip:'.$accountKey.':'.$ip);
+            }
+
+            return $limits;
         });
     }
 }
