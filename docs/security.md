@@ -141,7 +141,7 @@ The security header implementation is designed to preserve:
 
 The middleware does not introduce blanket cache-control restrictions.
 
-Sensitive authentication and protected web application responses receive centralized `private, no-store` cache protection. Existing restrictive download directives are preserved, while unrelated public responses and REST API caching policies remain unchanged by this policy.
+Authentication routes, protected web pages and API v1 responses receive centralized `private, no-store` protection. The web policy preserves existing restrictive download directives and leaves unrelated public responses unchanged.
 
 ## Existing Application Security Controls
 
@@ -167,7 +167,8 @@ Authentication and session lifecycle protection is designed to prevent previousl
 
 | Component | Responsibility |
 |---|---|
-| `app/Services/SessionLifecycleService.php` | Authentication version advancement, remember-token rotation, and database session revocation |
+| `app/Services/SessionLifecycleService.php` | Authentication version advancement, remember-token rotation, personal access token deletion and database session revocation |
+| `app/Services/ApiTokenService.php` | Credential verification and transactional token issuance |
 | `app/Listeners/BindAuthenticationVersion.php` | Authentication version initialization following web login events |
 | `app/Http/Middleware/EnsureAuthenticationVersionIsCurrent.php` | Authentication version enforcement on protected web requests |
 | `app/Services/ProfileService.php` | Transactional password updates and authentication lifecycle changes |
@@ -200,7 +201,7 @@ Successful password changes:
 - Validate the current password.
 - Store the replacement password using Laravel's hashing mechanism.
 - Advance the account authentication version.
-- Rotate the persistent remember token.
+- Rotate the persistent remember token and delete all personal access tokens for this account.
 - Revoke existing database-backed sessions belonging to the account.
 - Regenerate the current authenticated session and bind the updated authentication version.
 - Clear previous password-confirmation state.
@@ -210,7 +211,7 @@ The current authenticated user can continue using the application after a succes
 
 ### Account Deactivation and Reactivation
 
-Account deactivation advances the authentication version, rotates the remember token, and revokes database-backed sessions belonging to the affected account.
+Account deactivation advances the authentication version, rotates the remember token, deletes personal access tokens and revokes database-backed sessions belonging to the affected account.
 
 Reactivation does not restore revoked authentication credentials.
 
@@ -240,7 +241,68 @@ Valid remembered authentication can establish a new authenticated session when t
 
 The authentication version migration must be applied before the updated application begins serving requests that depend on the new attribute.
 
-This implementation does not redesign Laravel Sanctum API token issuance, expiration, or revocation.
+## API token lifecycle
+
+### Issuing a credential
+
+`AuthTokenController` validates the email and password before calling `ApiTokenService::issue()`. The API accepts strings up to 255 and 4,096 characters respectively. The password ceiling applies to token requests. Existing password-setting forms may accept longer passwords, so check this limit when investigating a web login that succeeds while API validation fails.
+
+The service verifies the initial password outside the transaction to keep hashing time outside the row lock. It then reloads the same user by primary key with `lockForUpdate()`. The account must still be active and have an administrator or staff role. Email, password hash, authentication version and exact role must match the verified snapshot. Missing accounts and stale credentials receive the same generic `422` as an incorrect password. This standardizes the response body without guaranteeing constant response time.
+
+Sanctum creates `student-management-api` with only `read` and an explicit seven-day expiry inside the transaction. The database stores a hash of the secret. An exception after insertion rolls back that token. Laravel can attempt the transaction up to three times for concurrency errors. Each attempt repeats the locked checks.
+
+### Revocation and authorization
+
+- If the password update commits first, a pending issuance based on the old credentials fails. If issuance commits first, the password update revokes the new token along with older ones.
+- Deactivation uses the same account lock and authentication version advancement. Reactivation does not restore deleted tokens. A rejected update or transaction rollback preserves the previous credentials.
+- `SessionLifecycleService` deletes tokens through the affected user's relationship independently of the web session driver. The authenticated browser session is regenerated after a successful password change.
+- API logout deletes only the current personal access token. Both logout and account lookup require a valid token and an eligible user. Neither requires `read`.
+- Each directory additionally checks `abilities:read` and the matching `viewAny` policy. API Resources limit returned fields. A role change alone does not delete all credentials.
+
+See the [client contract](rest-api.md) for exact fields and status codes. The [MySQL scenarios](mysql-scheduling-integration.md#token-issuance-and-password-changes) exercise password-change ordering with independent connections.
+
+### API authentication throttling
+
+The `api-token` limiter counts requests to `POST /api/v1/auth/token` separately from web login. It allows five requests per minute per IP and ten per ten minutes per normalized email/IP pair. All submissions consume the IP quota, including malformed requests. The longer limit uses a SHA-256 digest of a trimmed, lowercased, nonempty email string up to 255 characters. This key excludes the password and does not change credential matching.
+
+A `429` response includes `Retry-After`. Throttling affects issuance only. Configure a shared cache across application instances and verify client IP resolution behind trusted proxies. A school network can share one public IP across many users.
+
+### Expiration and scheduled cleanup
+
+The Sanctum callback in `AppServiceProvider` preserves the guard's validity decision and requires any explicit expiry to be strictly in the future. An expired token returns `401` even while its record remains in the database. Continued use does not extend the lifetime. Global `sanctum.expiration` remains `null`, so independently created tokens without an expiry retain their existing behavior.
+
+`routes/console.php` schedules `sanctum:prune-expired --hours=24` daily at midnight in the scheduler timezone. The command deletes records expired for **more than** 24 hours. A record exactly at the cutoff survives that run. With daily execution, expired records typically remain for 24 to 48 hours.
+
+Verify registration and the test database behavior from the repository root.
+
+```powershell
+php artisan schedule:list
+php -d memory_limit=512M vendor/bin/pest tests/Feature/Api/V1/ApiTokenExpirationTest.php
+php -d memory_limit=512M vendor/bin/pest tests/Feature/Api/V1/ApiResponseCachingTest.php
+```
+
+Configure the deployment scheduler to run `php artisan schedule:run` every minute from the application root. Check execution logs for successful cleanup. Listing the schedule verifies registration only. If maintenance stops, expired rows accumulate but authentication still rejects them. The pruning command deletes records, so use the isolated test suite for verification.
+
+### API security verification
+
+Local checks on December 25, 2026 used PHP 8.5.12 and in-memory SQLite. The full suite grew from 2,226 to 2,340 tests and from 8,097 to 9,547 assertions. The 114 additional cases cover token issuance, revocation, transaction rollback, authorization, throttling, expiration and response caching.
+
+| Run | Tests passed | Duration |
+|---|---:|---:|
+| Full suite on Laravel 13.44.1, before dependency updates | 2,340 | 212.80 s |
+| Full suite on Laravel 13.49.0, after dependency updates | 2,340 | 212.80 s |
+| API v1 on Laravel 13.49.0 | 177 | 20.83 s |
+| Authentication session security on Laravel 13.49.0 | 22 | 3.82 s |
+| HTTP security headers on Laravel 13.49.0 | 24 | 2.92 s |
+| Report export downloads on Laravel 13.49.0 | 16 | 3.64 s |
+
+The four focused runs cover 239 tests already included in the full suite. The updates changed `composer.lock` and `package-lock.json` while preserving both dependency manifests and Sanctum 4.5.0.
+
+- Composer validation and platform checks passed. Composer reported no known advisories for either the complete or production dependency set.
+- Both npm audits reported zero vulnerabilities after a clean install. The lockfile resolved Vite 8.4.6 and ws 8.23.4. The production build completed in 1.85 seconds.
+- Laravel Pint 1.33.0 passed across 350 files.
+
+These results describe the local runs and advisory data available on that date. Check Laravel CI, MySQL Scheduling Integration and Report Export Linux Integration on the pull request revision for independent verification.
 
 ## Web Login Rate Limiting
 
@@ -259,7 +321,7 @@ Rate-limited requests receive HTTP 429 responses with Laravel-generated retry in
 
 The policy counts login submissions, including unsuccessful and successful authentication requests. It does not introduce a global account lockout mechanism.
 
-Existing password-change, API authentication, and unrelated endpoint throttling configurations remain unchanged.
+The `login` and `api-token` limiters use separate counters. Exhausting one leaves the other available under its own limits.
 
 ### Operational Considerations
 
@@ -271,7 +333,7 @@ The configured thresholds are initial application security policies, not univers
 
 ## Sensitive Response Cache Protection
 
-The existing HTTP security header middleware applies centralized cache protection to named authentication routes and protected web application routes.
+`SecurityHeaders` applies cache protection to named authentication routes, protected web routes and every Laravel-rendered `/api/v1` response.
 
 Sensitive responses receive the following cache directives:
 
@@ -284,10 +346,12 @@ The policy:
 - Covers login and logout responses.
 - Covers protected application pages and applicable authentication and authorization error responses.
 - Removes contradictory public caching and shared-cache maximum-age directives.
-- Preserves existing restrictive caching directives.
+- Preserves existing restrictive web download directives.
 - Preserves response content, status, and download metadata.
 
-Public application responses, health checks, and REST API responses are not modified by this sensitive web response caching policy.
+For API v1, the middleware replaces conflicting cache instructions before checking for a matched route. The exception responder calls the same policy, including for unmatched paths, unsupported methods and server errors. This preserves status codes, JSON bodies, `Retry-After` and rate-limit headers. Public web responses and health checks retain their existing behavior.
+
+HTTP cache directives cannot erase previously stored copies or prevent application logging. Keep credentials out of URLs, logs and diagnostic output.
 
 HTTP cache restrictions do not guarantee that previously displayed information is removed from browser history, screenshots, downloaded files, or all browser navigation caches.
 
@@ -578,7 +642,7 @@ Persisted administrator revalidation applies to selected academic services, not 
 
 SQLite feature tests verify authorization decisions and rejected-operation integrity but do not independently establish MySQL row-lock contention behavior. Existing MySQL scheduling integration scenarios provide complementary concurrency coverage; they do not establish concurrent administrator permission revocation safety, exhaustive lock-order compatibility, or application-wide deadlock freedom. Integration verification of this feature remains pending.
 
-These application safeguards do not constitute comprehensive security certification. Input validation and file security are addressed in the following section. API token lifecycle, privacy, and production infrastructure remain separate areas of review.
+These application safeguards do not constitute comprehensive security certification. Input validation and file security are addressed in the following section. The [API token lifecycle](#api-token-lifecycle) adds checks around credential issuance and revocation.
 
 ## Input Validation and File Security Hardening
 
@@ -803,7 +867,7 @@ The planned implementation of HTTP security headers, authentication and session 
 
 Remaining priorities include:
 
-- REST API security and token lifecycle review.
+- Monitor token cleanup and review authentication limits against real deployment traffic.
 - Security logging and privacy improvements.
 - Automated dependency security checks and regression verification.
 - Production security configuration and deployment validation.

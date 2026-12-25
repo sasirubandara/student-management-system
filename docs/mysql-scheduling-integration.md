@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Student Management System includes a dedicated MySQL integration test suite for verifying selected concurrency safeguards used by academic timetable scheduling, examination scheduling, and academic calendar management.
+The MySQL integration suite exercises concurrent scheduling, academic calendar changes and the ordering of API token issuance and password changes. The GitHub Actions workflow retains its original name, **MySQL Scheduling Integration**.
 
 The suite converts previously performed manual concurrency experiments into repeatable automated regression tests executed through GitHub Actions.
 
@@ -53,6 +53,7 @@ tests/
     └── MySQL/
         ├── Fixtures/
         │   └── lock-worker.php
+        ├── api-token-concurrency.php
         ├── examination-concurrency.php
         ├── timetable-concurrency.php
         ├── term-examination-coordination.php
@@ -63,7 +64,7 @@ tests/
         └── run-term-examination-coordination.sh
 ```
 
-The PHP workers bootstrap the Laravel application and execute operations using the existing scheduling services and database configuration.
+The PHP workers bootstrap Laravel and use the application services against the isolated MySQL database.
 
 The Bash orchestration scripts coordinate independent processes using temporary checkpoint files, bounded waits, process identifiers, and cleanup handlers.
 
@@ -165,6 +166,23 @@ The test accepts either of the following valid serialized outcomes:
 The test verifies the resulting academic term boundaries, examination records, and corresponding audit events.
 
 Both workers must use distinct MySQL connections. The test does not require a predetermined winning worker.
+
+## Token issuance and password changes
+
+The workflow step **Verify token issuance and password change ordering** runs `tests/Integration/MySQL/api-token-concurrency.php` twice. The step sets `RUN_API_TOKEN_RACES=1` in the isolated CI job. Each invocation reuses the post-migration environment checks and requires InnoDB for `users` and `personal_access_tokens`.
+
+| Run | First transaction | Competing operation | Required outcome |
+|---|---|---|---|
+| `password-first` | The parent holds the password update open | The child starts issuance using the previously committed password | The locked reread sees the changed account and the service rejects the stale credentials |
+| `issuance-first` | The parent locks the user during issuance | The child starts the password update before Sanctum inserts the token | The password update revokes both the original and newly issued tokens |
+
+The parent starts a PHP child through Symfony Process. It compares MySQL connection IDs and polls `SHOW FULL PROCESSLIST` for the child's `users` locking read with `FOR UPDATE` active for at least one second. This observes a competing statement while the parent holds the row. It does not inspect the InnoDB lock graph.
+
+Each run checks the replacement password, a single authentication version increment and zero remaining tokens for the synthetic user. The worker also checks that the original token and any newly issued token no longer resolve. Cleanup stops a running child and removes the synthetic account and its tokens.
+
+The observation deadline is 12 seconds, the MySQL session lock wait timeout is 18 seconds and the child process timeout is 25 seconds. The workflow bounds each ordering to 40 seconds with a five-second termination grace period. If the observation times out, check that the CI user can see its own connections and that both services still lock the user row. Do not print raw process lists or bearer credentials.
+
+Look for both `PASS: password-first` and `PASS: issuance-first` on the pull request revision. These are service-level checks. SQLite feature tests cover additional stale-state cases, including deactivation and reactivation. The MySQL worker does not run a competing deactivation.
 
 ## Concurrency Coordination
 
@@ -278,7 +296,7 @@ On December 5, 2026, the following GitHub Actions workflows completed successful
 - Report Export Linux Integration.
 - MySQL Scheduling Integration.
 
-These results establish successful execution of the configured regression scenarios in the corresponding CI environment.
+This historical run predates the Issue #77 token scenarios. Verify those scenarios on the revision under review.
 
 They do not constitute production workload benchmarking or exhaustive concurrency certification.
 
@@ -300,6 +318,8 @@ Future improvements may extend coverage to additional scheduling conflicts, rela
 
 ## Related Development Work
 
+- [Issue #77 — API authentication and token lifecycle](https://github.com/sasirubandara/student-management-system/issues/77)
+- [API token security](security.md#api-token-lifecycle)
 - [Issue #65 — MySQL concurrency regression tests](https://github.com/sasirubandara/student-management-system/issues/65)
 - [Pull Request #66 — MySQL scheduling concurrency integration](https://github.com/sasirubandara/student-management-system/pull/66)
 - [Academic Calendar Documentation](academic-calendar.md)
