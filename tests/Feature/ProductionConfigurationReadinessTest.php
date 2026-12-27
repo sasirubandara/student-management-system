@@ -3,6 +3,7 @@
 use App\Services\ProductionConfigurationValidator;
 use Dotenv\Dotenv;
 use Illuminate\Support\Facades\Artisan;
+use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
     config([
@@ -12,20 +13,7 @@ beforeEach(function (): void {
         'app.cipher' => 'AES-256-CBC',
         'app.previous_keys' => [],
         'app.url' => 'https://student-management.example.test',
-        'session.driver' => 'database',
-        'session.connection' => null,
-        'session.table' => 'sessions',
-        'session.encrypt' => true,
-        'session.lifetime' => 120,
-        'session.expire_on_close' => false,
-        'session.cookie' => 'sms-production-test-session',
-        'session.path' => '/',
-        'session.domain' => null,
-        'session.secure' => true,
-        'session.http_only' => true,
-        'session.same_site' => 'lax',
-        'session.partitioned' => false,
-        'session.lottery' => [0, 100],
+        ...ProductionSessionFixture::configuration(),
     ]);
 });
 

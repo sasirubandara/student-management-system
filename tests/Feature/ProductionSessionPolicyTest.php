@@ -6,22 +6,10 @@ use Illuminate\Session\DatabaseSessionHandler;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
-
-function resetProductionSessionPolicyTestServices(): void
-{
-    app('session')->forgetDrivers();
-    app()->forgetInstance('session.store');
-    Facade::clearResolvedInstance('session.store');
-    app()->forgetInstance('cookie');
-    Facade::clearResolvedInstance('cookie');
-    Auth::forgetGuards();
-
-    app('redirect')->setSession(app('session.store'));
-}
+use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
     Request::setTrustedProxies([], 0);
@@ -38,23 +26,10 @@ beforeEach(function (): void {
         'security.headers.hsts.enabled' => true,
         'security.headers.hsts.max_age' => 300,
         'security.headers.hsts.include_subdomains' => false,
-        'session.driver' => 'database',
-        'session.connection' => null,
-        'session.table' => 'sessions',
-        'session.encrypt' => true,
-        'session.lifetime' => 120,
-        'session.expire_on_close' => false,
-        'session.cookie' => 'sms-session-policy-test',
-        'session.path' => '/',
-        'session.domain' => null,
-        'session.secure' => true,
-        'session.http_only' => true,
-        'session.same_site' => 'lax',
-        'session.partitioned' => false,
-        'session.lottery' => [0, 100],
+        ...ProductionSessionFixture::configuration('sms-session-policy-test'),
     ]);
 
-    resetProductionSessionPolicyTestServices();
+    ProductionSessionFixture::resetServices();
 
     Route::get('/__production-session-probe', function (Request $request) {
         $request->session()->put('policy_probe', 'private-session-payload-marker');
@@ -270,7 +245,7 @@ it('uses the configured strict same-site and browser-session expiry without disa
         'session.expire_on_close' => true,
     ]);
 
-    resetProductionSessionPolicyTestServices();
+    ProductionSessionFixture::resetServices();
 
     $response = $this->getJson('https://school.example.test/__production-session-probe')->assertOk();
     $cookie = $response->getCookie('sms-session-policy-test', false);
@@ -389,7 +364,7 @@ it('preserves local HTTP session compatibility without production policy enforce
         'session.secure' => false,
     ]);
 
-    resetProductionSessionPolicyTestServices();
+    ProductionSessionFixture::resetServices();
 
     expect(Artisan::call('security:check-production'))->toBe(0);
 
@@ -403,3 +378,123 @@ it('preserves local HTTP session compatibility without production policy enforce
         ->and($cookie->isSecure())->toBeFalse()
         ->and($cookie->isHttpOnly())->toBeTrue();
 });
+
+it('rejects additional ambiguous cookie settings using confidential diagnostics', function (array $overrides, string $label): void {
+    config($overrides);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain($label)
+        ->not->toContain('private-session-edge-marker');
+})->with([
+    'array cookie name' => [['session.cookie' => ['private-session-edge-marker']], 'SESSION_COOKIE'],
+    'control character in cookie name' => [['session.cookie' => "private-session-edge-marker\n"], 'SESSION_COOKIE'],
+    'CSRF namespace collision' => [['session.cookie' => 'xsrf-token'], 'SESSION_COOKIE'],
+    'remember cookie namespace collision' => [['session.cookie' => 'remember_web_private-session-edge-marker'], 'SESSION_COOKIE'],
+    'URL-encoded path delimiter' => [['app.url' => 'https://school.example.test/campus%2Fprivate-session-edge-marker', 'session.path' => '/campus%2Fprivate-session-edge-marker'], 'SESSION_PATH'],
+    'dot path segment' => [['app.url' => 'https://school.example.test/campus/../private-session-edge-marker', 'session.path' => '/campus/../private-session-edge-marker'], 'SESSION_PATH'],
+    'empty path segment' => [['app.url' => 'https://school.example.test/campus//private-session-edge-marker', 'session.path' => '/campus//private-session-edge-marker'], 'SESSION_PATH'],
+    'trailing slash excludes exact base URL' => [['app.url' => 'https://school.example.test/campus/', 'session.path' => '/campus/'], 'SESSION_PATH'],
+    'case-insensitive host prefix cannot use scoped path' => [['app.url' => 'https://school.example.test/campus', 'session.path' => '/campus', 'session.cookie' => '__host-private-session-edge-marker'], 'SESSION_COOKIE'],
+    'combined host and HTTP prefix cannot use scoped path' => [['app.url' => 'https://school.example.test/campus', 'session.path' => '/campus', 'session.cookie' => '__Host-Http-private-session-edge-marker'], 'SESSION_COOKIE'],
+]);
+
+it('accepts compatible scoped paths and cookie prefixes', function (array $overrides): void {
+    config($overrides);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(0);
+})->with([
+    'base URL trailing slash normalized to exact base path' => [['app.url' => 'https://school.example.test/campus/', 'session.path' => '/campus']],
+    'nested deployment scope' => [['app.url' => 'https://school.example.test/campus/office', 'session.path' => '/campus/office']],
+    'secure prefix on scoped path' => [['app.url' => 'https://school.example.test/campus', 'session.path' => '/campus', 'session.cookie' => '__Secure-sms']],
+    'host and HTTP prefix on root path' => [['session.cookie' => '__Host-Http-sms']],
+    'HTTP prefix' => [['session.cookie' => '__Http-sms']],
+]);
+
+it('rejects noncanonical lifetime representations without coercion', function (mixed $lifetime): void {
+    config(['session.lifetime' => $lifetime]);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('SESSION_LIFETIME')
+        ->and(config('session.lifetime'))->toBe($lifetime);
+})->with([
+    'trailing space' => ['120 '],
+    'newline' => ["120\n"],
+    'explicit plus' => ['+1'],
+    'non-ASCII digits' => ['١٢٠'],
+    'float whole number' => [120.0],
+    'zero string' => ['0'],
+    'negative string' => ['-1'],
+]);
+
+it('rejects malformed policy on real guest and protected web routes without starting a session', function (string $key, mixed $value): void {
+    config([$key => $value]);
+
+    $this->actingAsGuest();
+
+    $html = $this->get('https://school.example.test/login')
+        ->assertStatus(503)
+        ->assertSeeText('Service Unavailable.')
+        ->assertDontSee('private-session-edge-marker');
+
+    $json = $this->getJson('https://school.example.test/dashboard')
+        ->assertStatus(503)
+        ->assertExactJson(['message' => 'Service Unavailable.']);
+
+    $post = $this->postJson('https://school.example.test/login', [
+        'email' => 'private-session-edge-marker@example.test',
+        'password' => 'private-session-edge-marker',
+    ])->assertStatus(503)
+        ->assertExactJson(['message' => 'Service Unavailable.']);
+
+    foreach ([$html, $json, $post] as $response) {
+        expect($response->headers->getCookies())->toBe([])
+            ->and($response->headers->get('Cache-Control'))->toContain('no-store');
+    }
+
+    expect(DB::table('sessions')->count())->toBe(0);
+})->with([
+    'invalid lifetime string' => ['session.lifetime', 'private-session-edge-marker'],
+    'array lifetime' => ['session.lifetime', [120]],
+    'malformed cookie name' => ['session.cookie', ['private-session-edge-marker']],
+    'malformed path' => ['session.path', ['private-session-edge-marker']],
+    'malformed same-site' => ['session.same_site', ['private-session-edge-marker']],
+    'invalid browser-close flag' => ['session.expire_on_close', 'private-session-edge-marker'],
+]);
+
+it('keeps public stateless API credential validation independent of an invalid web policy', function (): void {
+    config(['session.lifetime' => 'private-session-edge-marker']);
+
+    $response = $this->postJson('https://school.example.test/api/v1/auth/token', [])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['email', 'password']);
+
+    expect($response->headers->getCookies())->toBe([])
+        ->and(DB::table('sessions')->count())->toBe(0);
+});
+
+it('uses canonical string lifetimes for actual secure cookies and database idle expiration', function (string $lifetime): void {
+    config(['session.lifetime' => $lifetime]);
+    ProductionSessionFixture::resetServices();
+
+    $this->travelTo(now()->startOfSecond());
+
+    $response = $this->getJson('https://school.example.test/__production-session-probe')->assertOk();
+    $cookie = $response->getCookie('sms-session-policy-test', false);
+
+    expect($cookie)->not->toBeNull()
+        ->and($cookie->getExpiresTime())->toBe(now()->timestamp + (int) $lifetime * 60)
+        ->and($cookie->isSecure())->toBeTrue();
+
+    $handler = app('session.store')->getHandler();
+
+    foreach ([-1, 1] as $offset) {
+        $id = Str::random(40);
+        DB::table('sessions')->insert([
+            'id' => $id,
+            'payload' => base64_encode('idle-boundary-marker'),
+            'last_activity' => now()->timestamp - ((int) $lifetime * 60 + $offset),
+        ]);
+
+        expect($handler->read($id))->toBe($offset === -1 ? 'idle-boundary-marker' : '');
+    }
+})->with(['1', '120']);

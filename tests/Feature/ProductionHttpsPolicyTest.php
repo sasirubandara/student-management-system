@@ -3,11 +3,10 @@
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\Process\Process;
+use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
     Request::setTrustedProxies([], 0);
@@ -24,29 +23,10 @@ beforeEach(function (): void {
         'security.headers.hsts.enabled' => true,
         'security.headers.hsts.max_age' => 300,
         'security.headers.hsts.include_subdomains' => false,
-        'session.driver' => 'database',
-        'session.connection' => null,
-        'session.table' => 'sessions',
-        'session.encrypt' => true,
-        'session.lifetime' => 120,
-        'session.expire_on_close' => false,
-        'session.cookie' => 'sms-production-test-session',
-        'session.path' => '/',
-        'session.domain' => null,
-        'session.secure' => true,
-        'session.http_only' => true,
-        'session.same_site' => 'lax',
-        'session.partitioned' => false,
-        'session.lottery' => [0, 100],
+        ...ProductionSessionFixture::configuration(),
     ]);
 
-    app('session')->forgetDrivers();
-    app()->forgetInstance('session.store');
-    Facade::clearResolvedInstance('session.store');
-    app()->forgetInstance('cookie');
-    Facade::clearResolvedInstance('cookie');
-    Auth::forgetGuards();
-    app('redirect')->setSession(app('session.store'));
+    ProductionSessionFixture::resetServices();
 
     Route::get('/__https-policy-target', fn () => response()->json(['reached' => true]))
         ->name('https-policy.target');

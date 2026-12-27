@@ -193,6 +193,55 @@ jobs:
           SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
             php tests/Integration/Production/transport-cache.php clear-hsts
 
+          # Verify the actual web session lifecycle using an isolated cached production profile.
+          SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict \
+            php artisan config:cache --no-interaction
+          SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_SAME_SITE=none \
+            php artisan security:check-production --require-production --no-interaction
+          APP_ENV=testing SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_COOKIE=invalid \
+            php tests/Integration/Production/session-cache.php valid
+
+          SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict SESSION_LIFETIME=1 SESSION_EXPIRE_ON_CLOSE=true \
+            php artisan config:cache --no-interaction
+          SESSION_EXPIRE_ON_CLOSE=false SESSION_LIFETIME=120 \
+            php tests/Integration/Production/session-cache.php minimum
+
+          SESSION_LIFETIME=120private-cache-session-lifetime \
+            php artisan config:cache --no-interaction
+          if output="$(SESSION_LIFETIME=120 php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached lifetime to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'SESSION_LIFETIME' <<< "$output"
+          if [[ "$output" == *private-cache-session-* ]]; then
+            echo 'Production diagnostics exposed a confidential session value.'
+            exit 1
+          fi
+          SESSION_LIFETIME=120 php tests/Integration/Production/session-cache.php invalid-lifetime
+
+          SESSION_DRIVER=private-cache-session-driver SESSION_SECURE_COOKIE=false SESSION_COOKIE=remember_web_private-cache-session-cookie \
+            php artisan config:cache --no-interaction
+          if output="$(SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached cookie/storage policy to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in SESSION_DRIVER SESSION_SECURE_COOKIE SESSION_COOKIE; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-session-* ]]; then
+            echo 'Production diagnostics exposed a confidential session value.'
+            exit 1
+          fi
+          SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
+            php tests/Integration/Production/session-cache.php invalid-cookie
+
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

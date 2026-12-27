@@ -87,9 +87,10 @@ class ProductionSessionConfiguration
             return true;
         }
 
+        // A trailing slash would exclude the application's exact base URL.
         if (
             ! is_string($path)
-            || preg_match('#\A/(?:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?)\z#', $path) !== 1
+            || preg_match('#\A/(?:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)\z#', $path) !== 1
             || in_array('.', explode('/', $path), true)
             || in_array('..', explode('/', $path), true)
         ) {
@@ -99,7 +100,7 @@ class ProductionSessionConfiguration
         $url = $this->transport->canonicalUrl();
 
         return $url !== null
-            && rtrim($path, '/') === rtrim(parse_url($url, PHP_URL_PATH) ?? '', '/');
+            && $path === rtrim(parse_url($url, PHP_URL_PATH) ?? '', '/');
     }
 
     private function validCookieName(mixed $name): bool
@@ -107,7 +108,8 @@ class ProductionSessionConfiguration
         if (
             ! is_string($name)
             || preg_match('/\A[A-Za-z0-9._-]+\z/', $name) !== 1
-            || $name === 'XSRF-TOKEN'
+            || strcasecmp($name, 'XSRF-TOKEN') === 0
+            || str_starts_with(strtolower($name), 'remember_')
         ) {
             return false;
         }
