@@ -72,7 +72,17 @@ jobs:
           DB_DATABASE: ':memory:'
           DB_URL: ''
           CACHE_STORE: array
-          SESSION_DRIVER: array
+          SESSION_DRIVER: database
+          SESSION_LIFETIME: '120'
+          SESSION_ENCRYPT: 'true'
+          SESSION_SECURE_COOKIE: 'true'
+          SESSION_HTTP_ONLY: 'true'
+          SESSION_SAME_SITE: 'lax'
+          SESSION_DOMAIN: 'null'
+          SESSION_PATH: '/'
+          SESSION_EXPIRE_ON_CLOSE: 'false'
+          SESSION_PARTITIONED_COOKIE: 'false'
+          SESSION_COOKIE: 'sms-ci-session'
           QUEUE_CONNECTION: sync
           MAIL_MAILER: array
           LOG_CHANNEL: stderr

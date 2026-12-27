@@ -3,6 +3,7 @@
 use App\Http\Middleware\ConfigureTransportTrust;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
+use App\Http\Middleware\EnsureProductionSessionPolicy;
 use App\Http\Middleware\EnsureUserHasSupportedRole;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\SecurityHeaders;
@@ -25,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->remove(TrustProxies::class);
         $middleware->prepend(ConfigureTransportTrust::class);
         $middleware->append(SecurityHeaders::class);
+        $middleware->web(prepend: [EnsureProductionSessionPolicy::class]);
 
         $middleware->alias([
             'active' => EnsureUserIsActive::class,

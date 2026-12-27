@@ -22,6 +22,20 @@ beforeEach(function (): void {
         'security.headers.hsts.enabled' => true,
         'security.headers.hsts.max_age' => 300,
         'security.headers.hsts.include_subdomains' => false,
+        'session.driver' => 'database',
+        'session.connection' => null,
+        'session.table' => 'sessions',
+        'session.encrypt' => true,
+        'session.lifetime' => 120,
+        'session.expire_on_close' => false,
+        'session.cookie' => 'sms-production-test-session',
+        'session.path' => '/',
+        'session.domain' => null,
+        'session.secure' => true,
+        'session.http_only' => true,
+        'session.same_site' => 'lax',
+        'session.partitioned' => false,
+        'session.lottery' => [0, 100],
     ]);
 
     Route::get('/__transport-trust-probe', function (Request $request) {
