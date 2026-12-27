@@ -902,7 +902,22 @@ Web session authentication and rejected credential logging remain best effort so
 
 ### Regression verification
 
-The local checkpoint before the final academic actor-attribution and export/directory changes passed 3,022 Pest tests and Laravel Pint. Subsequent focused academic actor-attribution tests were reported passing. The final branch adds guard-transition regressions for report rendering, queued requests, CSV operations and downloads, plus historical privacy and audit search/filter tests. Final suite totals and dependency audit results must be taken from completed runs on the final revision; the earlier checkpoint is not a substitute for final verification.
+The local checkpoint before the final academic actor-attribution and export/directory changes passed 3,022 Pest tests and Laravel Pint. The final implementation adds guard-transition regressions for report rendering, queued requests, CSV operations and downloads, plus historical privacy and audit search/filter tests.
+
+The December 27, 2026 [Laravel CI run #184](https://github.com/sasirubandara/student-management-system/actions/runs/52122056110) verified the complete suite with the Composer-resolved security remediation subsequently committed to the lockfile.
+
+| Check | Verified result |
+| --- | --- |
+| Complete Pest suite | 3,151 passed; 15,813 assertions; 47.02 s |
+| Laravel Pint | 384 files passed |
+| Composer validation and platform requirements | Passed |
+| Composer security audit | No advisories reported |
+| npm audit | Zero vulnerabilities reported |
+| Frontend build | Passed |
+| MySQL scheduling and token lifecycle integration ([run #24](https://github.com/sasirubandara/student-management-system/actions/runs/52122062109)) | Passed |
+| Linux report export worker and Chromium integration ([run #37](https://github.com/sasirubandara/student-management-system/actions/runs/52122062046)) | Passed |
+
+The first CI dependency audit detected two December 26 advisories affecting Carbon versions below 3.17.0 (GHSA-5cvh-686p-h46c and GHSA-3hfg-7jjg-93f8). The targeted Composer resolution updated Carbon from 3.16.1 to 3.17.0, Symfony Translation from 8.2.0 to 8.2.2, and Symfony Polyfill Mbstring from 1.43.3 to 1.44.1. The resolved lockfile passed the Laravel CI checks above. The integration runs verified the same application changes with the original committed lockfile; the subsequent PR runs verify deterministic installation from the remediated lockfile. The CI workflow enforces dependency audits rather than bypassing them.
 
 ## Further Security Improvements
 

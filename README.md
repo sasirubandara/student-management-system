@@ -628,6 +628,8 @@ Audit logging is designed to avoid unnecessarily storing sensitive information.
 
 Audit entries retain their activity history when an associated user account or audited record is deleted, subject to the application's database relationships.
 
+[Issue #79](https://github.com/sasirubandara/student-management-system/issues/79) expanded security event coverage, privacy and transaction regression protection. The December 27, 2026 CI verification passed **3,151 tests with 15,813 assertions** in 47.02 seconds, Pint across 384 files, Composer and npm security audits, and the MySQL and Linux report export integration workflows. See [verification details](docs/security.md#regression-verification) for the run scope and dependency remediation.
+
 ### REST API and Secure Token Authentication
 
 The **read-only academic API** at `/api/v1` serves four directories to active administrators and staff. Laravel Sanctum authenticates each request with a personal access token.
