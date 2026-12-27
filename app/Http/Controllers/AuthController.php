@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\ProductionUrlPolicy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -24,7 +25,8 @@ class AuthController extends Controller
      */
     public function store(
         Request $request,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        ProductionUrlPolicy $urls,
     ): RedirectResponse {
         $credentials = $request->validate([
             'email' => ['required', 'email'],
@@ -45,6 +47,12 @@ class AuthController extends Controller
             $request->session()->regenerate();
 
             $auditLogger->recordWebLogin($request->user());
+
+            if ($urls->isProduction()) {
+                $intended = $urls->secureIntendedDestination($request->session()->pull('url.intended'));
+
+                return redirect()->to($intended ?? route('dashboard'));
+            }
 
             return redirect()->intended(
                 route('dashboard')

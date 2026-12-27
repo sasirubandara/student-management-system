@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
@@ -348,4 +349,217 @@ it('generates secure production URLs independently of the HSTS opt-in setting', 
         ->assertJsonPath('secure', false)
         ->assertJsonPath('route', 'https://school.example.test/__https-policy-target')
         ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('upgrades the stored intent from a real insecure guest request after successful authentication', function (): void {
+    $user = User::factory()->create();
+
+    $this->actingAsGuest()
+        ->get('http://school.example.test/students?search=student')
+        ->assertRedirect('https://school.example.test/login')
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    $this->post('https://school.example.test/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ])
+        ->assertRedirect('https://school.example.test/students?search=student')
+        ->assertSessionMissing('url.intended')
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+
+    $this->assertAuthenticatedAs($user);
+});
+
+it('safely consumes stored production authentication destinations', function (mixed $intended, string $expected): void {
+    config([
+        'app.url' => 'https://school.example.test:8443',
+        'security.transport.trusted_hosts' => ['portal.example.test'],
+    ]);
+
+    $user = User::factory()->create();
+
+    $this->actingAsGuest()
+        ->withSession(['url.intended' => $intended])
+        ->post('https://school.example.test:8443/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])
+        ->assertRedirect($expected)
+        ->assertSessionMissing('url.intended');
+
+    $this->assertAuthenticatedAs($user);
+})->with([
+    'approved secure alias' => ['https://portal.example.test:9443/students?page=2', 'https://portal.example.test:9443/students?page=2'],
+    'insecure alias and port' => ['http://portal.example.test:8080/students?page=2&search=hello%20world', 'https://school.example.test:8443/students?page=2&search=hello%20world'],
+    'canonical HTTP' => ['http://school.example.test/teachers?page=2', 'https://school.example.test:8443/teachers?page=2'],
+    'default HTTPS port' => ['https://school.example.test:443/students', 'https://school.example.test/students'],
+    'unapproved host' => ['https://private-external.example.test/students', 'https://school.example.test:8443/dashboard'],
+    'deceptive hostname' => ['https://school.example.test.private-external.example.test/students', 'https://school.example.test:8443/dashboard'],
+    'userinfo' => ['https://portal.example.test@private-external.example.test/students', 'https://school.example.test:8443/dashboard'],
+    'scheme-relative' => ['//private-external.example.test/students', 'https://school.example.test:8443/dashboard'],
+    'unsupported scheme' => ['ftp://school.example.test/students', 'https://school.example.test:8443/dashboard'],
+    'malformed port' => ['https://school.example.test:65536/students', 'https://school.example.test:8443/dashboard'],
+    'fragment' => ['https://school.example.test/students#private-fragment', 'https://school.example.test:8443/dashboard'],
+    'array' => [[['private-intended-marker']], 'https://school.example.test:8443/dashboard'],
+    'missing destination' => [null, 'https://school.example.test:8443/dashboard'],
+]);
+
+it('preserves local intended redirect behavior', function (): void {
+    config([
+        'app.env' => 'local',
+        'app.url' => 'http://localhost:8000',
+    ]);
+
+    $user = User::factory()->create();
+
+    $this->actingAsGuest()
+        ->withSession(['url.intended' => 'http://localhost:8000/students?page=2'])
+        ->post('http://localhost:8000/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])
+        ->assertRedirect('http://localhost:8000/students?page=2')
+        ->assertSessionMissing('url.intended')
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('uses canonical HTTPS URL overrides only for the current insecure request', function (): void {
+    config(['security.transport.trusted_hosts' => ['portal.example.test']]);
+
+    $this->getJson('http://portal.example.test:8080/__https-policy-links')
+        ->assertOk()
+        ->assertJsonPath('route', 'https://school.example.test/__https-policy-target')
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    $this->getJson('https://portal.example.test:8443/__https-policy-links')
+        ->assertOk()
+        ->assertJsonPath('route', 'https://portal.example.test:8443/__https-policy-target')
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+
+    $this->getJson('https://private-unapproved.example.test/__https-policy-links')
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    config(['app.url' => 'https://school.example.test:9443']);
+
+    $this->getJson('http://portal.example.test:8080/__https-policy-links')
+        ->assertOk()
+        ->assertJsonPath('route', 'https://school.example.test:9443/__https-policy-target')
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('normalizes the canonical host and default port without duplicating a configured base path', function (): void {
+    config(['app.url' => 'HTTPS://SCHOOL.EXAMPLE.TEST:443/campus/']);
+
+    $this->getJson('http://school.example.test/__https-policy-links')
+        ->assertOk()
+        ->assertJsonPath('secure', false)
+        ->assertJsonPath('url', 'https://school.example.test/campus/__https-policy-target')
+        ->assertJsonPath('route', 'https://school.example.test/campus/__https-policy-target')
+        ->assertJsonPath('asset', 'https://school.example.test/campus/build/transport-probe.css')
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('preserves default HTTPS port normalization in absolute signed URLs', function (): void {
+    config(['app.url' => 'https://school.example.test:443']);
+
+    $response = $this->getJson('http://school.example.test/__https-policy-links')->assertOk();
+    $signed = $response->json('signed');
+
+    expect($signed)->toStartWith('https://school.example.test/__https-policy-signed?');
+
+    $this->getJson($signed)
+        ->assertOk()
+        ->assertExactJson(['signed' => true]);
+});
+
+it('does not permit an approved alias or modified query to bypass absolute URL signatures', function (): void {
+    config(['security.transport.trusted_hosts' => ['portal.example.test']]);
+
+    $signed = $this->getJson('http://school.example.test/__https-policy-links')
+        ->assertOk()
+        ->json('signed');
+
+    $this->getJson(str_replace('school.example.test', 'portal.example.test', $signed))
+        ->assertForbidden();
+
+    $this->getJson($signed.'&private-extra=1')
+        ->assertForbidden();
+
+    $this->getJson($signed)
+        ->assertOk()
+        ->assertExactJson(['signed' => true]);
+});
+
+it('rejects additional noncanonical HSTS ages without emitting an accidental clearing policy', function (string $age): void {
+    config(['security.headers.hsts.max_age' => $age]);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('SECURITY_HSTS_MAX_AGE');
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'leading zeros' => ['0300'],
+    'multiple zero digits' => ['00'],
+    'explicit plus sign' => ['+300'],
+    'leading whitespace' => [' 300'],
+    'trailing whitespace' => ['300 '],
+    'newline' => ["300\n"],
+    'non-ASCII digits' => ['٣٠٠'],
+    'just above platform integer range' => [(string) PHP_INT_MAX.'0'],
+]);
+
+it('supports the maximum representable HSTS integer without truncating it', function (): void {
+    config(['security.headers.hsts.max_age' => (string) PHP_INT_MAX]);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(0);
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeader('Strict-Transport-Security', 'max-age='.PHP_INT_MAX);
+});
+
+it('rejects a missing HSTS policy rather than substituting a default at runtime', function (): void {
+    config(['security.headers.hsts' => null]);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('SECURITY_HSTS_ENABLED', 'SECURITY_HSTS_MAX_AGE', 'SECURITY_HSTS_INCLUDE_SUBDOMAINS');
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('distinguishes explicit clearing from disabled and malformed policies across repeated HTTPS requests', function (): void {
+    config(['security.headers.hsts.max_age' => '0']);
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeader('Strict-Transport-Security', 'max-age=0');
+
+    config(['security.headers.hsts.enabled' => false]);
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    config([
+        'security.headers.hsts.enabled' => true,
+        'security.headers.hsts.max_age' => 'private-hsts-marker',
+    ]);
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    config([
+        'security.headers.hsts.max_age' => 300,
+        'security.headers.hsts.include_subdomains' => true,
+    ]);
+
+    $this->getJson('https://school.example.test/__https-policy-target')
+        ->assertOk()
+        ->assertHeader('Strict-Transport-Security', 'max-age=300; includeSubDomains');
 });

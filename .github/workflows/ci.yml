@@ -98,7 +98,8 @@ jobs:
             php artisan security:check-production --require-production --no-interaction
 
           # A separate HTTP kernel process must use cached values, not runtime overrides.
-          APP_ENV=testing SECURITY_TRUSTED_PROXIES='*' SECURITY_TRUSTED_HOSTS='*' SECURITY_HSTS_ENABLED=false \
+          APP_ENV=testing APP_URL=http://localhost SECURITY_TRUSTED_PROXIES='*' SECURITY_TRUSTED_HOSTS='*' \
+            SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=invalid SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
             php tests/Integration/Production/transport-cache.php valid
 
           # Rebuild an invalid cache; safe runtime values cannot hide cached errors.
@@ -146,6 +147,41 @@ jobs:
 
           SECURITY_TRUSTED_PROXIES='203.0.113.10' SECURITY_TRUSTED_HOSTS='portal.example.test' \
             php tests/Integration/Production/transport-cache.php invalid
+
+          # Verify the cached HSTS policy rejects malformed flags and ages without leaking them.
+          SECURITY_HSTS_ENABLED=private-cache-hsts-enabled \
+            SECURITY_HSTS_MAX_AGE=private-cache-hsts-age \
+            SECURITY_HSTS_INCLUDE_SUBDOMAINS=private-cache-hsts-subdomains \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(SECURITY_HSTS_ENABLED=true SECURITY_HSTS_MAX_AGE=300 SECURITY_HSTS_INCLUDE_SUBDOMAINS=false \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached HSTS configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'SECURITY_HSTS_ENABLED' <<< "$output"
+          grep -Fq 'SECURITY_HSTS_MAX_AGE' <<< "$output"
+          grep -Fq 'SECURITY_HSTS_INCLUDE_SUBDOMAINS' <<< "$output"
+          if [[ "$output" == *private-cache-hsts-* ]]; then
+            echo 'Production configuration diagnostics exposed confidential HSTS values.'
+            exit 1
+          fi
+
+          SECURITY_HSTS_ENABLED=true SECURITY_HSTS_MAX_AGE=300 SECURITY_HSTS_INCLUDE_SUBDOMAINS=false \
+            php tests/Integration/Production/transport-cache.php invalid-hsts
+
+          # A cached explicit zero is distinct from disabled and malformed HSTS.
+          SECURITY_HSTS_MAX_AGE=0 php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+          SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
+            php artisan security:check-production --require-production --no-interaction
+          SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
+            php tests/Integration/Production/transport-cache.php clear-hsts
 
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 

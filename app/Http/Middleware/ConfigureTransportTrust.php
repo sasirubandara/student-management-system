@@ -2,17 +2,20 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\ProductionUrlPolicy;
 use App\Services\TransportTrustConfiguration;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\Response;
 
 class ConfigureTransportTrust
 {
     public const REJECTED_ATTRIBUTE = 'security.transport.rejected';
 
-    public function __construct(private readonly TransportTrustConfiguration $transport) {}
+    public function __construct(
+        private readonly TransportTrustConfiguration $transport,
+        private readonly ProductionUrlPolicy $urls,
+    ) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -26,13 +29,12 @@ class ConfigureTransportTrust
         Request::setTrustedHosts([]);
 
         // Reset request-specific URL overrides before evaluating the new request.
-        URL::useOrigin(null);
-        URL::forceScheme(null);
+        $this->urls->reset();
 
         // Exception responses must not advertise HSTS for rejected transport.
         $request->attributes->set(self::REJECTED_ATTRIBUTE, true);
 
-        if (config('app.env') === 'production') {
+        if ($this->urls->isProduction()) {
             $hosts = $request->headers->all('host');
 
             // Validate the actual authority before routing or URL generation.
@@ -45,16 +47,7 @@ class ConfigureTransportTrust
 
         abort_unless($this->normalizeForwardedProtocol($request), 400);
 
-        if (config('app.env') === 'production' && ! $request->isSecure()) {
-            // Only generated URLs use the verified HTTPS origin. Never change
-            // the request's actual security state or its signature input.
-            $origin = $this->transport->canonicalUrl();
-
-            abort_if($origin === null, 400);
-
-            URL::useOrigin($origin);
-            URL::forceHttps();
-        }
+        $this->urls->configure($request);
 
         $request->attributes->remove(self::REJECTED_ATTRIBUTE);
 

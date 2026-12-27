@@ -48,10 +48,25 @@ class TransportTrustConfiguration
             return null;
         }
 
+        return $this->formatOrigin($parts).($parts['path'] ?? '');
+    }
+
+    public function canonicalOrigin(): ?string
+    {
+        $parts = $this->validatedApplicationUrl();
+
+        return $parts === null ? null : $this->formatOrigin($parts);
+    }
+
+    /**
+     * @param  array<string, mixed>  $parts
+     */
+    private function formatOrigin(array $parts): string
+    {
         // Omit the default HTTPS port to preserve absolute signed URL checks.
         $port = isset($parts['port']) && $parts['port'] !== 443 ? ':'.$parts['port'] : '';
 
-        return 'https://'.$parts['host'].$port.($parts['path'] ?? '');
+        return 'https://'.$parts['host'].$port;
     }
 
     /**
