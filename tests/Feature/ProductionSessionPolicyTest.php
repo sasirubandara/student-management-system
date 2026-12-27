@@ -427,9 +427,9 @@ it('rejects noncanonical lifetime representations without coercion', function (m
 ]);
 
 it('rejects malformed policy on real guest and protected web routes without starting a session', function (string $key, mixed $value): void {
-    config([$key => $value]);
-
     $this->actingAsGuest();
+
+    config([$key => $value]);
 
     $html = $this->get('https://school.example.test/login')
         ->assertStatus(503)
