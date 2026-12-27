@@ -2,6 +2,9 @@
 
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\ProductionCsrfPolicy;
+use Illuminate\Cookie\CookieValuePrefix;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -435,4 +438,243 @@ it('preserves valid local HTTP form-token compatibility', function (): void {
     $this->postJson('http://localhost:8000/__production-csrf-mutation', [
         '_token' => $browser['token'],
     ])->assertOk()->assertExactJson(['mutation' => true]);
+});
+
+it('rejects explicit foreign or malformed referrer metadata without leaking its value', function (array $headers): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [
+        '_token' => $browser['token'],
+    ], $headers)->assertForbidden()
+        ->assertJsonMissingPath('mutation')
+        ->assertDontSee('private-csrf-edge-marker')
+        ->assertDontSee($browser['token']);
+
+    expect(app('session.store')->has('csrf_probe_mutation'))->toBeFalse();
+})->with([
+    'foreign host' => [['Referer' => 'https://private-csrf-edge-marker.example.test/form']],
+    'approved alias but wrong origin' => [['Referer' => 'https://portal.example.test/form']],
+    'deceptive suffix' => [['Referer' => 'https://school.example.test.private-csrf-edge-marker.example.test/form']],
+    'wrong port' => [['Referer' => 'https://school.example.test:8443/form']],
+    'wrong scheme' => [['Referer' => 'http://school.example.test/form']],
+    'userinfo' => [['Referer' => 'https://private-csrf-edge-marker@school.example.test/form']],
+    'backslash' => [['Referer' => 'https://school.example.test\private-csrf-edge-marker']],
+    'fragment' => [['Referer' => 'https://school.example.test/form#private-csrf-edge-marker']],
+    'combined values' => [['Referer' => 'https://school.example.test/form, https://private-csrf-edge-marker.example.test']],
+    'relative URL' => [['Referer' => '/private-csrf-edge-marker']],
+    'conflicting origin and referrer' => [['Origin' => PRODUCTION_CSRF_ORIGIN, 'Referer' => 'https://private-csrf-edge-marker.example.test/form']],
+]);
+
+it('accepts same-origin referrers with a path or query and a matching session token', function (array $headers): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [
+        '_token' => $browser['token'],
+    ], $headers)->assertOk()->assertExactJson(['mutation' => true]);
+})->with([
+    'normal page referrer' => [['Referer' => 'https://school.example.test/profile?tab=security']],
+    'default HTTPS port' => [['Referer' => 'https://school.example.test:443/profile']],
+    'matching origin and referrer' => [['Origin' => PRODUCTION_CSRF_ORIGIN, 'Referer' => PRODUCTION_CSRF_ORIGIN.'/profile']],
+    'origin-only referrer' => [['Referer' => PRODUCTION_CSRF_ORIGIN]],
+]);
+
+it('rejects conflicting or malformed CSRF credentials regardless of token source precedence', function (string $scenario): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $url = PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation';
+    $payload = ['_token' => $browser['token']];
+    $headers = [];
+    $marker = 'private-csrf-edge-marker';
+
+    match ($scenario) {
+        'body valid header wrong' => $headers['X-CSRF-TOKEN'] = $marker,
+        'body wrong header valid' => [$payload['_token'] = $marker, $headers['X-CSRF-TOKEN'] = $browser['token']],
+        'body null header valid' => [$payload['_token'] = null, $headers['X-CSRF-TOKEN'] = $browser['token']],
+        'body valid encrypted wrong' => $headers['X-XSRF-TOKEN'] = $marker,
+        'plain valid encrypted wrong' => [$payload = [], $headers = ['X-CSRF-TOKEN' => $browser['token'], 'X-XSRF-TOKEN' => $marker]],
+        'encrypted valid plain wrong' => [$payload = [], $headers = ['X-CSRF-TOKEN' => $marker, 'X-XSRF-TOKEN' => $browser['xsrf']]],
+        'query also supplied' => $url .= '?_token='.$marker,
+        'combined plain header' => [$payload = [], $headers['X-CSRF-TOKEN'] = $browser['token'].', '.$browser['token']],
+    };
+
+    $this->postJson($url, $payload, $headers)->assertStatus(419)
+        ->assertJsonMissingPath('mutation')
+        ->assertDontSee($marker)
+        ->assertDontSee($browser['token']);
+
+    expect(app('session.store')->has('csrf_probe_mutation'))->toBeFalse();
+})->with([
+    'body valid header wrong',
+    'body wrong header valid',
+    'body null header valid',
+    'body valid encrypted wrong',
+    'plain valid encrypted wrong',
+    'encrypted valid plain wrong',
+    'query also supplied',
+    'combined plain header',
+]);
+
+it('accepts consistent form and both supported header credentials together', function (): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [
+        '_token' => $browser['token'],
+    ], [
+        'X-CSRF-TOKEN' => $browser['token'],
+        'X-XSRF-TOKEN' => $browser['xsrf'],
+        'Origin' => PRODUCTION_CSRF_ORIGIN,
+        'Referer' => PRODUCTION_CSRF_ORIGIN.'/profile',
+    ])->assertOk()->assertExactJson(['mutation' => true]);
+});
+
+it('rejects duplicate origin and token header fields even if their values match', function (): void {
+    $policy = app(ProductionCsrfPolicy::class);
+    $request = Request::create(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', 'POST');
+    $request->headers->set('Origin', [PRODUCTION_CSRF_ORIGIN, PRODUCTION_CSRF_ORIGIN]);
+
+    expect($policy->allowsMutationOrigin($request))->toBeFalse();
+
+    $request->headers->remove('Origin');
+    $request->headers->set('Referer', [PRODUCTION_CSRF_ORIGIN, PRODUCTION_CSRF_ORIGIN]);
+
+    expect($policy->allowsMutationOrigin($request))->toBeFalse();
+
+    $request->headers->remove('Referer');
+    $request->headers->set('Sec-Fetch-Site', ['same-origin', 'same-origin']);
+
+    expect($policy->allowsMutationOrigin($request))->toBeFalse();
+
+    $request->headers->set('X-CSRF-TOKEN', ['test-token', 'test-token']);
+
+    expect($policy->tokenFromRequest($request, false))->toBeNull();
+
+    $request->headers->remove('X-CSRF-TOKEN');
+    $request->headers->set('X-XSRF-TOKEN', ['encrypted-token', 'encrypted-token']);
+
+    expect($policy->tokenFromRequest($request, false))->toBeNull();
+});
+
+it('accepts previous-key XSRF cookies only when their cookie namespace is valid', function (string $namespace, int $status): void {
+    $previousKey = str_repeat('p', 32);
+    config(['app.previous_keys' => ['base64:'.base64_encode($previousKey)]]);
+    app('encrypter')->previousKeys([$previousKey]);
+
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $oldEncrypter = new Encrypter($previousKey, 'AES-256-CBC');
+    $token = $oldEncrypter->encrypt(CookieValuePrefix::create($namespace, $previousKey).$browser['token'], false);
+
+    $response = $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [], [
+        'X-XSRF-TOKEN' => $token,
+    ])->assertStatus($status);
+
+    expect(app('session.store')->has('csrf_probe_mutation'))->toBe($status === 200);
+
+    if ($status === 419) {
+        $response->assertDontSee($token)->assertJsonMissingPath('mutation');
+    }
+})->with([
+    'correct previous-key namespace' => ['XSRF-TOKEN', 200],
+    'incorrect previous-key namespace' => ['sms-csrf-boundary-test', 419],
+]);
+
+it('rejects a validly encrypted current-key token from another cookie namespace', function (): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $encrypter = app('encrypter');
+    $wrongCookie = $encrypter->encrypt(CookieValuePrefix::create('sms-csrf-boundary-test', $encrypter->getKey()).$browser['token'], false);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [], [
+        'X-XSRF-TOKEN' => $wrongCookie,
+    ])->assertStatus(419)->assertJsonMissingPath('mutation');
+
+    expect(app('session.store')->has('csrf_probe_mutation'))->toBeFalse();
+});
+
+it('requires CSRF verification for method-spoofed form submissions', function (): void {
+    $browser = startProductionCsrfBrowser($this);
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $this->post(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [
+        '_method' => 'PATCH',
+    ], ['Sec-Fetch-Site' => 'same-origin'])->assertStatus(419);
+
+    expect(app('session.store')->has('csrf_probe_mutation'))->toBeFalse();
+
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $this->post(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [
+        '_method' => 'PATCH',
+        '_token' => $browser['token'],
+    ])->assertOk()->assertExactJson(['mutation' => true]);
+});
+
+it('isolates CSRF tokens between independent browser sessions and accepts their own fresh tokens', function (): void {
+    $first = startProductionCsrfBrowser($this);
+
+    // A new browser does not carry the first browser's encrypted session cookie.
+    ProductionSessionFixture::resetServices();
+    $this->withCredentials()->withUnencryptedCookie('sms-csrf-boundary-test', '');
+    $second = startProductionCsrfBrowser($this);
+
+    expect($second['id'])->not->toBe($first['id'])
+        ->and($second['token'])->not->toBe($first['token']);
+
+    resumeProductionCsrfBrowser($this, $second['cookie']);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [], [
+        'X-XSRF-TOKEN' => $first['xsrf'],
+    ])->assertStatus(419)->assertJsonMissingPath('mutation');
+
+    resumeProductionCsrfBrowser($this, $second['cookie']);
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/__production-csrf-mutation', [], [
+        'X-XSRF-TOKEN' => $second['xsrf'],
+    ])->assertOk()->assertExactJson(['mutation' => true]);
+
+    expect(DB::table('sessions')->whereIn('id', [$first['id'], $second['id']])->count())->toBe(2);
+});
+
+it('rejects a pre-password-change token on the new authenticated session without logging out the account', function (): void {
+    $user = User::factory()->create(['password' => 'OriginalPassword123!']);
+    $browser = loginProductionCsrfBrowser($this, $user, startProductionCsrfBrowser($this));
+
+    resumeProductionCsrfBrowser($this, $browser['cookie']);
+
+    $response = $this->put(PRODUCTION_CSRF_ORIGIN.'/profile/password', [
+        'current_password' => 'OriginalPassword123!',
+        'password' => 'UpdatedPassword456!',
+        'password_confirmation' => 'UpdatedPassword456!',
+        '_token' => $browser['token'],
+    ])->assertRedirect(PRODUCTION_CSRF_ORIGIN.'/profile');
+
+    $cookie = $response->getCookie('sms-csrf-boundary-test', false);
+    $freshId = app('session.store')->getId();
+    $freshToken = app('session.store')->token();
+    $auditCount = AuditLog::count();
+
+    expect($cookie)->not->toBeNull()
+        ->and($freshToken)->not->toBe($browser['token']);
+
+    resumeProductionCsrfBrowser($this, $cookie->getValue());
+
+    $this->postJson(PRODUCTION_CSRF_ORIGIN.'/logout', [
+        '_token' => $browser['token'],
+    ], ['Sec-Fetch-Site' => 'same-origin'])->assertStatus(419);
+
+    expect(AuditLog::count())->toBe($auditCount)
+        ->and(DB::table('sessions')->where('id', $freshId)->where('user_id', $user->id)->exists())->toBeTrue();
+
+    resumeProductionCsrfBrowser($this, $cookie->getValue());
+
+    $this->post(PRODUCTION_CSRF_ORIGIN.'/logout', ['_token' => $freshToken])
+        ->assertRedirect(PRODUCTION_CSRF_ORIGIN.'/login');
+
+    $this->assertGuest('web');
 });

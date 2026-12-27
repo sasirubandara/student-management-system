@@ -21,8 +21,7 @@ class ProductionCsrfPolicy
     }
 
     /**
-     * Fetch metadata is supplementary evidence, never a substitute for a token.
-     * Requests without browser metadata must still present a matching token.
+     * Browser metadata is supplementary evidence, never a substitute for a token.
      */
     public function allowsMutationOrigin(Request $request): bool
     {
@@ -37,58 +36,119 @@ class ProductionCsrfPolicy
             return false;
         }
 
-        $origins = $request->headers->all('origin');
+        $allowed = $this->requestOrigins($request);
 
-        if ($origins === []) {
-            return true;
-        }
-
-        if (count($origins) !== 1 || ! is_string($origins[0])) {
+        if ($allowed === []) {
             return false;
         }
 
-        // Compare to the actual trusted request authority, not to a different
-        // approved host alias or a URL generated for the canonical host.
-        $host = strtolower($request->getHost());
-        $port = (int) $request->getPort();
-        $origin = strtolower($origins[0]);
-        $base = 'https://'.$host;
+        $origins = $request->headers->all('origin');
 
-        if ($port === 443) {
-            return $origin === $base || $origin === $base.':443';
+        if ($origins !== []) {
+            $origin = $this->singleValue($origins);
+
+            if ($origin === null || ! in_array(strtolower($origin), $allowed, true)) {
+                return false;
+            }
         }
 
-        return $port >= 1 && $port <= 65535 && $origin === $base.':'.$port;
+        // A Referer may contain a path and query. Validate its exact authority
+        // as additional evidence, including when the Origin header is absent.
+        $referers = $request->headers->all('referer');
+
+        if ($referers === []) {
+            return true;
+        }
+
+        $referer = $this->singleValue($referers);
+
+        return $referer !== null
+            && ! str_contains($referer, '\\')
+            && preg_match('#\A(https://[^/?\x00-\x20\x7f\#]+)(?:[/?][^\x00-\x20\x7f\#]*)?\z#i', $referer, $parts) === 1
+            && in_array(strtolower($parts[1]), $allowed, true);
     }
 
     /**
-     * Accept form/JSON body tokens and Laravel's two supported CSRF headers,
-     * but never promote a query-string token to a valid request credential.
+     * @return list<string>
+     */
+    private function requestOrigins(Request $request): array
+    {
+        // Do not substitute the canonical APP_URL for an approved alias.
+        $base = 'https://'.strtolower($request->getHost());
+        $port = (int) $request->getPort();
+
+        if ($port === 443) {
+            return [$base, $base.':443'];
+        }
+
+        return $port >= 1 && $port <= 65535 ? [$base.':'.$port] : [];
+    }
+
+    /**
+     * Accept body tokens and Laravel's two supported CSRF headers. Reject
+     * query-string credentials and ambiguous or conflicting supplied tokens.
      */
     public function tokenFromRequest(Request $request, bool $serialized): ?string
     {
+        if (array_key_exists('_token', $request->query->all())) {
+            return null;
+        }
+
         $body = $request->isJson()
             ? $request->json()->all()
             : $request->request->all();
 
+        $candidates = [];
+
         if (array_key_exists('_token', $body)) {
-            return is_string($body['_token']) ? $body['_token'] : null;
+            $candidates[] = $this->nonEmptyString($body['_token']);
         }
 
         $tokens = $request->headers->all('x-csrf-token');
 
         if ($tokens !== []) {
-            return count($tokens) === 1 && is_string($tokens[0]) ? $tokens[0] : null;
+            $candidates[] = $this->singleValue($tokens);
         }
 
         $encrypted = $request->headers->all('x-xsrf-token');
 
-        if (count($encrypted) !== 1 || ! is_string($encrypted[0])) {
+        if ($encrypted !== []) {
+            $candidates[] = $this->decryptXsrfToken($this->singleValue($encrypted), $serialized);
+        }
+
+        $token = $candidates[0] ?? null;
+
+        if ($token === null) {
+            return null;
+        }
+
+        foreach ($candidates as $candidate) {
+            if ($candidate === null || ! hash_equals($token, $candidate)) {
+                return null;
+            }
+        }
+
+        return $token;
+    }
+
+    private function singleValue(array $values): ?string
+    {
+        return count($values) === 1 ? $this->nonEmptyString($values[0]) : null;
+    }
+
+    private function nonEmptyString(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    private function decryptXsrfToken(?string $encrypted, bool $serialized): ?string
+    {
+        if ($encrypted === null) {
             return null;
         }
 
         try {
-            $value = $this->encrypter->decrypt($encrypted[0], $serialized);
+            $value = $this->encrypter->decrypt($encrypted, $serialized);
         } catch (DecryptException) {
             return null;
         }
@@ -96,7 +156,7 @@ class ProductionCsrfPolicy
         // Bind the encrypted token to the XSRF cookie namespace, including
         // valid previous encryption keys during an application key rotation.
         return is_string($value)
-            ? CookieValuePrefix::validate('XSRF-TOKEN', $value, $this->encrypter->getAllKeys())
+            ? $this->nonEmptyString(CookieValuePrefix::validate('XSRF-TOKEN', $value, $this->encrypter->getAllKeys()))
             : null;
     }
 }

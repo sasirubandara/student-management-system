@@ -261,6 +261,29 @@ jobs:
           SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
             run_session_cache_check invalid-cookie
 
+          # Cache a valid production profile with a synthetic previous encryption key.
+          previous_key="$(php -r 'echo "base64:".base64_encode(str_repeat("p", 32));')"
+          APP_PREVIOUS_KEYS="$previous_key" SESSION_COOKIE=__Host-sms-ci-session \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+
+          # Conflicting runtime values cannot disable the cached production CSRF policy.
+          if ! csrf_output="$(APP_ENV=testing APP_URL=http://localhost APP_PREVIOUS_KEYS=invalid \
+            SECURITY_TRUSTED_PROXIES='*' SESSION_SECURE_COOKIE=false \
+            php tests/Integration/Production/csrf-cache.php 2>&1)"; then
+            echo 'Cached production CSRF verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production CSRF verification passed.' <<< "$csrf_output"; then
+            echo 'Cached production CSRF verification did not reach completion.'
+            exit 1
+          fi
+          if [[ "$csrf_output" == *private-cache-csrf-* || "$csrf_output" == *production.ERROR* ]]; then
+            echo 'Cached production CSRF verification emitted unexpected diagnostic data.'
+            exit 1
+          fi
+          echo 'Cached production CSRF verification passed.'
+
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies
