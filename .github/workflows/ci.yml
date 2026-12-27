@@ -43,11 +43,6 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Resolve Carbon security remediation
-        run: |
-          composer update nesbot/carbon --with-dependencies --no-install --no-scripts --no-interaction --prefer-dist --no-progress
-          git diff -- composer.lock
-
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
