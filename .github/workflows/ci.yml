@@ -46,6 +46,15 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Verify Composer configuration and dependencies
+        run: |
+          composer validate --strict
+          composer check-platform-reqs
+          composer audit --locked
+
+      - name: Check PHP formatting
+        run: vendor/bin/pint --test
+
       - name: Prepare Laravel environment
         run: |
           cp .env.example .env
@@ -54,6 +63,9 @@ jobs:
 
       - name: Install JavaScript dependencies
         run: npm ci
+
+      - name: Audit JavaScript dependencies
+        run: npm audit
 
       - name: Build frontend assets
         run: npm run build

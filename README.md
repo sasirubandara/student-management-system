@@ -578,7 +578,7 @@ The system records important application activities to provide an audit history 
 
 Audit events include:
 
-- Authentication activities, including successful login and logout.
+- Authentication activities, including successful login, logout, bounded rejected web and API credentials, password changes, API token issuance and revocation.
 - User account creation, role changes, and activation status changes.
 - Student creation, updates, archiving, and restoration.
 - Teacher creation, updates, archiving, and restoration.
@@ -599,7 +599,7 @@ Audit events include:
 - Student CSV template downloads.
 - Student document uploads and deletions.
 - Application settings updates (`application_settings.updated`).
-- Academic report exports (`reports.student.exported`, `reports.attendance.exported`, and `reports.examinations.exported`), recording the export format and report type.
+- Academic report exports (`reports.student.exported`, `reports.attendance.exported`, and `reports.examinations.exported`), plus queued export requests, background generation and secure download initiation.
 
 **Audit log management**
 
@@ -621,7 +621,10 @@ Audit logging is designed to avoid unnecessarily storing sensitive information.
 - Student document events exclude file paths, original filenames, descriptions, and file contents.
 - CSV export events record whether a search filter was applied without storing the actual search term.
 - Document metadata recorded in audit events is limited to relevant information such as student ID, category, MIME type, and file size.
-- Settings update events record previous and new values of changed supported settings, subject to the audit logger’s sanitization and string-length limits. Institution contact information may therefore appear in administrator-only audit records.
+- Settings update events retain permitted non-contact transitions and changed institutional contact field names only.
+- New audit entries omit raw IP addresses and user-agent strings. Historical detail responses apply the same property privacy rules without rewriting recorded history.
+- Security-sensitive successful mutations and their audit entries commit together. Export audits retain the authorized requester or downloader; background generation identifies the original requester.
+- The audit directory and details are restricted to active administrators, read-only and served with private, no-store caching. See [security logging and audit privacy](docs/security.md#security-logging-and-audit-privacy) for the event contract and operational limitations.
 
 Audit entries retain their activity history when an associated user account or audited record is deleted, subject to the application's database relationships.
 

@@ -861,6 +861,49 @@ Production deployment must separately address:
 
 The current implementation does not establish comprehensive security certification, production deployment readiness, or protection against every possible application vulnerability.
 
+## Security Logging and Audit Privacy
+
+Issue #79 strengthens the centralized `AuditLogger` without changing the audit table schema or destructively removing historical records.
+
+### Security event coverage
+
+| Event | Attribution | Stored context |
+| --- | --- | --- |
+| `auth.login_succeeded`, `auth.logged_out` | Verified web account | Event and timestamp |
+| `auth.login_failed`, `auth.api_login_failed` | No actor or account target | Event and timestamp |
+| `auth.password_changed` | Verified account | Account reference |
+| `auth.api_token_issued`, `auth.api_token_revoked` | Verified token owner | Account reference |
+| `auth.api_tokens_revoked` | Account owner or authorizing administrator | Account reference, reason and revocation count |
+| User account creation, role and status changes | Authorizing administrator | Permitted account change summaries |
+| Academic, attendance, examination and document mutations | Authorizing user | Affected record reference and permitted change summaries |
+| CSV import/export and template requests | Authorizing user | Counts and boolean indicators where applicable |
+| Direct PDF/XLSX exports | Authorizing user | Format, report type and whether filters were applied, where applicable |
+| Queued export requests and generation | Original requester | Export reference, format and report type |
+| Queued export downloads | Authorized downloader | Export reference, format and report type |
+
+Failed credential events are independently bounded to one entry per channel and source in a fixed 60-second cache window. The cache key uses an application-keyed digest rather than the raw source address. This is distinct from request throttling. It is a best-effort visibility mechanism, not a complete record of every rejected request or a distributed intrusion-detection system.
+
+### Data minimization and historical access
+
+- The recursive property sanitizer removes credential, secret, token, session identifier and network metadata keys, including common naming variants. Strings retained by the sanitizer are limited to 500 characters.
+- Event-specific restrictions additionally reconstruct permitted student, teacher, settings, academic, document, CSV and report properties. Personal field values, institutional contact values, free-text academic remarks, raw export filters, file contents and storage paths are excluded from the corresponding new entries.
+- New entries set `ip_address` and `user_agent` to null. Historical columns remain in the database for compatibility; the detail interface does not render their values.
+- Active administrators retain read-only access to historical activity identifiers, actors, affected records, timestamps and minimized properties. Search operates on event, affected record identifiers and actor identity, not arbitrary property values. Module filters use literal prefixes, and list/detail responses prohibit caching.
+- Historical properties are projected through the same sanitizer at display time. Historical rows remain unchanged. Unknown event properties are subject to the general key-based sanitizer; it is not a general-purpose detector of secrets hidden in arbitrary otherwise-permitted strings.
+- Operational database access, backups, data retention periods and authorized historical data disposal require deployment-specific policy. No automatic deletion or retention period is introduced by this issue.
+
+### Integrity and failure handling
+
+Explicit actor capture preserves the authorized identity across transactions, observer callbacks, report rendering and asynchronous generation. The logger checks that the supplied actor is a persisted user with an unchanged primary key. System events use explicit actor-independent recording when appropriate.
+
+Business mutations and success audit records share their transaction. Cancelled writes, rejected operations and audit persistence failures do not commit misleading success entries. Export content is validated before success auditing, and responses are released only after the audit succeeds. Queued report dispatch occurs after commit. Background completion uses conditional persistence and rollback-aware private file cleanup. An export or download entry records successful generation or download initiation, not delivery confirmation.
+
+Web session authentication and rejected credential logging remain best effort so an audit or diagnostics outage does not turn a rejected login into a successful operation or disrupt a completed session transition. Diagnostics use generic messages without exception details or submitted credentials.
+
+### Regression verification
+
+The local checkpoint before the final academic actor-attribution and export/directory changes passed 3,022 Pest tests and Laravel Pint. Subsequent focused academic actor-attribution tests were reported passing. The final branch adds guard-transition regressions for report rendering, queued requests, CSV operations and downloads, plus historical privacy and audit search/filter tests. Final suite totals and dependency audit results must be taken from completed runs on the final revision; the earlier checkpoint is not a substitute for final verification.
+
 ## Further Security Improvements
 
 The planned implementation of HTTP security headers, authentication and session lifecycle protection, authorization and resource access control, and input validation and file security hardening is complete.
@@ -868,7 +911,7 @@ The planned implementation of HTTP security headers, authentication and session 
 Remaining priorities include:
 
 - Monitor token cleanup and review authentication limits against real deployment traffic.
-- Security logging and privacy improvements.
+- Review audit retention and monitoring policies against the actual deployment environment.
 - Automated dependency security checks and regression verification.
 - Production security configuration and deployment validation.
 - Continued browser compatibility and database concurrency verification.
