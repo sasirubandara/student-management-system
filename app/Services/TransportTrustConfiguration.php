@@ -37,6 +37,28 @@ class TransportTrustConfiguration
 
     public function canonicalHost(): ?string
     {
+        return $this->validatedApplicationUrl()['host'] ?? null;
+    }
+
+    public function canonicalUrl(): ?string
+    {
+        $parts = $this->validatedApplicationUrl();
+
+        if ($parts === null) {
+            return null;
+        }
+
+        // Omit the default HTTPS port to preserve absolute signed URL checks.
+        $port = isset($parts['port']) && $parts['port'] !== 443 ? ':'.$parts['port'] : '';
+
+        return 'https://'.$parts['host'].$port.($parts['path'] ?? '');
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function validatedApplicationUrl(): ?array
+    {
         $url = $this->config->get('app.url');
 
         if (
@@ -58,6 +80,7 @@ class TransportTrustConfiguration
             || array_key_exists('pass', $parts)
             || array_key_exists('query', $parts)
             || array_key_exists('fragment', $parts)
+            || (isset($parts['port']) && $parts['port'] < 1)
         ) {
             return null;
         }
@@ -65,12 +88,16 @@ class TransportTrustConfiguration
         $host = strtolower($parts['host']);
 
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
-            return filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
-                ? $host
-                : null;
+            if (filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                return null;
+            }
+        } elseif (! $this->validHostname($host)) {
+            return null;
         }
 
-        return $this->validHostname($host) ? $host : null;
+        $parts['host'] = $host;
+
+        return $parts;
     }
 
     /**

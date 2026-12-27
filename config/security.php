@@ -49,7 +49,8 @@ return [
         'hsts' => [
             'enabled' => env('SECURITY_HSTS_ENABLED', false),
 
-            'max_age' => (int) env(
+            // Validate the original value before converting it to an integer.
+            'max_age' => env(
                 'SECURITY_HSTS_MAX_AGE',
                 31536000
             ),
