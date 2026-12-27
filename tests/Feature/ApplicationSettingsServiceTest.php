@@ -2,13 +2,39 @@
 
 use App\Models\ApplicationSetting;
 use App\Services\ApplicationSettingsService;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
+    $this->originalSettingsConnection = DB::getDefaultConnection();
     Cache::forget(ApplicationSettingsService::CACHE_KEY);
 });
 
+// RefreshDatabase wraps the default connection in a transaction. Cache tests need real autocommit.
+function useIsolatedSettingsCacheDatabase(): void
+{
+    config(['database.connections.settings_cache_test' => [
+        'driver' => 'sqlite',
+        'database' => ':memory:',
+        'prefix' => '',
+    ]]);
+
+    DB::setDefaultConnection('settings_cache_test');
+    // The test transaction manager treats level one as committed. This connection has no wrapper.
+    DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
+    $migration = require database_path('migrations/2026_11_17_143905_create_application_settings_table.php');
+    $migration->up();
+
+    expect(DB::transactionLevel())->toBe(0);
+}
+
 afterEach(function (): void {
+    if (DB::getDefaultConnection() === 'settings_cache_test') {
+        DB::setDefaultConnection($this->originalSettingsConnection);
+        DB::purge('settings_cache_test');
+    }
+
     Cache::forget(ApplicationSettingsService::CACHE_KEY);
 });
 
@@ -78,6 +104,7 @@ it('returns a fallback for unknown application settings', function (): void {
 });
 
 it('caches application settings', function (): void {
+    useIsolatedSettingsCacheDatabase();
     $service = app(ApplicationSettingsService::class);
 
     $settings = $service->all();
@@ -90,6 +117,7 @@ it('caches application settings', function (): void {
 });
 
 it('uses cached application settings until the cache is cleared', function (): void {
+    useIsolatedSettingsCacheDatabase();
     $service = app(ApplicationSettingsService::class);
 
     $service->all();
@@ -141,6 +169,7 @@ it('updates application settings successfully', function (): void {
 });
 
 it('invalidates cached settings after an update', function (): void {
+    useIsolatedSettingsCacheDatabase();
     $service = app(ApplicationSettingsService::class);
 
     expect($service->get('institution_name'))
@@ -200,4 +229,48 @@ it('supports partial application settings updates', function (): void {
         ->toHaveKey('institution_name', 'Example Academy')
         ->toHaveKey('timezone', 'Asia/Colombo')
         ->toHaveKey('current_academic_year', 2027);
+});
+
+it('keeps a warm shared cache isolated from uncommitted settings reads', function (): void {
+    useIsolatedSettingsCacheDatabase();
+    $service = app(ApplicationSettingsService::class);
+    $original = $service->all();
+
+    DB::beginTransaction();
+
+    try {
+        ApplicationSetting::query()->whereKey(ApplicationSetting::SETTINGS_ID)->update([
+            'institution_name' => 'Uncommitted Academy',
+        ]);
+
+        expect($service->get('institution_name'))->toBe('Uncommitted Academy')
+            ->and(Cache::get(ApplicationSettingsService::CACHE_KEY))->toBe($original);
+
+        $service->clearCache();
+
+        expect($service->get('institution_name'))->toBe('Uncommitted Academy')
+            ->and(Cache::has(ApplicationSettingsService::CACHE_KEY))->toBeFalse();
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($service->all())->toBe($original)
+        ->and(Cache::get(ApplicationSettingsService::CACHE_KEY))->toBe($original);
+});
+
+it('invalidates the shared settings cache only after the outer transaction commits', function (): void {
+    useIsolatedSettingsCacheDatabase();
+    $service = app(ApplicationSettingsService::class);
+    $original = $service->all();
+
+    DB::transaction(function () use ($service, $original): void {
+        $service->update(['institution_name' => 'Committed Academy']);
+
+        expect($service->get('institution_name'))->toBe('Committed Academy')
+            ->and(Cache::get(ApplicationSettingsService::CACHE_KEY))->toBe($original);
+    });
+
+    expect(Cache::has(ApplicationSettingsService::CACHE_KEY))->toBeFalse();
+    expect($service->get('institution_name'))->toBe('Committed Academy')
+        ->and(Cache::get(ApplicationSettingsService::CACHE_KEY)['institution_name'])->toBe('Committed Academy');
 });

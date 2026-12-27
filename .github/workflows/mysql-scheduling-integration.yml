@@ -111,7 +111,7 @@ jobs:
           timeout --signal=TERM --kill-after=5s 45s \
             bash tests/Integration/MySQL/run-lock-contention.sh
 
-      - name: Verify token issuance and password change ordering
+      - name: Verify token lifecycle and audit concurrency
         shell: bash
         env:
           RUN_API_TOKEN_RACES: '1'
@@ -119,7 +119,7 @@ jobs:
           set -euo pipefail
           worker=tests/Integration/MySQL/api-token-concurrency.php
           php -l "$worker"
-          for order in password-first issuance-first; do
+          for order in password-first issuance-first revoke-commit revoke-rollback; do
             timeout --signal=TERM --kill-after=5s 40s php "$worker" "$order"
           done
 

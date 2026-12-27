@@ -6,6 +6,7 @@ use App\Models\Student;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class StudentCsvImporter
 {
@@ -179,7 +180,15 @@ class StudentCsvImporter
                     continue;
                 }
 
-                Student::create($validated);
+                $student = Student::create($validated);
+
+                if (
+                    ! $student->wasRecentlyCreated
+                    || ! $student->exists
+                    || $student->getKey() === null
+                ) {
+                    throw new RuntimeException('Imported student creation was not persisted.');
+                }
 
                 $imported++;
             }

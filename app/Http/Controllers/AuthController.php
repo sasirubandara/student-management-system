@@ -44,13 +44,14 @@ class AuthController extends Controller
             // Regenerate the session to prevent session fixation.
             $request->session()->regenerate();
 
-            // Record successful authentication.
-            $auditLogger->record('auth.login_succeeded');
+            $auditLogger->recordWebLogin($request->user());
 
             return redirect()->intended(
                 route('dashboard')
             );
         }
+
+        $auditLogger->recordFailedWebLogin($request->ip());
 
         return back()
             ->withErrors([
@@ -66,16 +67,14 @@ class AuthController extends Controller
         Request $request,
         AuditLogger $auditLogger
     ): RedirectResponse {
-        // Record the logout before clearing the authenticated session.
-        $auditLogger->record(
-            'auth.logged_out',
-            actor: $request->user()
-        );
+        $actor = $request->user();
 
         Auth::logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        $auditLogger->recordWebLogout($actor);
 
         return redirect()
             ->route('login')

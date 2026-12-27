@@ -6,6 +6,7 @@ use App\Models\AttendanceSession;
 use App\Models\Student;
 use App\Models\StudentAttendance;
 use App\Models\StudentEnrollment;
+use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class StudentAttendanceController extends Controller
 {
@@ -25,6 +27,9 @@ class StudentAttendanceController extends Controller
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('update', $attendanceSession);
+
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
         $validated = $request->validate([
             'attendances' => [
@@ -91,6 +96,7 @@ class StudentAttendanceController extends Controller
         }
 
         DB::transaction(function () use (
+            $actor,
             $attendanceSession,
             $validated,
             $enrollments,
@@ -128,8 +134,9 @@ class StudentAttendanceController extends Controller
                     continue;
                 }
 
-                $attendanceSession->studentAttendances()
-                    ->save($attendance);
+                if (! $attendanceSession->studentAttendances()->save($attendance)) {
+                    throw new RuntimeException('Attendance record save was cancelled.');
+                }
 
                 $properties = [
                     'changed_fields' => $changedFields,
@@ -153,7 +160,8 @@ class StudentAttendanceController extends Controller
                         ? 'attendance.record_created'
                         : 'attendance.record_updated',
                     $attendance,
-                    $properties
+                    $properties,
+                    actor: $actor
                 );
             }
         });
@@ -166,25 +174,33 @@ class StudentAttendanceController extends Controller
      * Remove an individual attendance record.
      */
     public function destroy(
+        Request $request,
         StudentAttendance $studentAttendance,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('delete', $studentAttendance);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $attendanceSession = $studentAttendance->attendanceSession;
 
         DB::transaction(function () use (
+            $actor,
             $studentAttendance,
             $auditLogger
         ): void {
-            $studentAttendance->delete();
+            if (! $studentAttendance->delete()) {
+                throw new RuntimeException('Attendance record deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'attendance.record_deleted',
                 $studentAttendance,
                 [
                     'changed_fields' => ['deleted'],
-                ]
+                ],
+                actor: $actor
             );
         });
 

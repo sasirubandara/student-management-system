@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class ApplicationSettingsService
 {
@@ -32,15 +33,17 @@ class ApplicationSettingsService
      */
     public function all(): array
     {
-        return Cache::remember(
-            self::CACHE_KEY,
-            self::CACHE_TTL,
-            function (): array {
-                return $this->getRecord()->only(
-                    array_keys(ApplicationSetting::defaults())
-                );
-            }
-        );
+        // Transactional reads must see local writes without publishing them to other requests.
+        if (DB::transactionLevel() > 0) {
+            return $this->readSettings();
+        }
+
+        return Cache::remember(self::CACHE_KEY, self::CACHE_TTL, fn (): array => $this->readSettings());
+    }
+
+    private function readSettings(): array
+    {
+        return $this->getRecord()->only(array_keys(ApplicationSetting::defaults()));
     }
 
     /**
@@ -84,28 +87,19 @@ class ApplicationSettingsService
                 Arr::only($attributes, $allowedKeys)
             );
 
-            $settings->save();
-
-            $after = $settings->only($allowedKeys);
-
-            $changes = [];
-
-            foreach ($allowedKeys as $key) {
-                if ($before[$key] !== $after[$key]) {
-                    $changes[$key] = [
-                        'old' => $before[$key],
-                        'new' => $after[$key],
-                    ];
-                }
+            if (! $settings->save()) {
+                throw new RuntimeException('Application settings were not saved.');
             }
 
-            if ($actor !== null && $changes !== []) {
+            $after = $settings->refresh()->only($allowedKeys);
+
+            $properties = $this->auditProperties($before, $after);
+
+            if ($actor !== null && $properties !== []) {
                 app(AuditLogger::class)->record(
                     event: 'application_settings.updated',
                     auditable: $settings,
-                    properties: [
-                        'changes' => $changes,
-                    ],
+                    properties: $properties,
                     actor: $actor
                 );
             }
@@ -113,15 +107,42 @@ class ApplicationSettingsService
             return $settings;
         });
 
-        $this->clearCache();
-
         if (DB::transactionLevel() > 0) {
             DB::afterCommit(function (): void {
                 $this->clearCache();
             });
+        } else {
+            $this->clearCache();
         }
 
-        return $settings->refresh();
+        return $settings;
+    }
+
+    /**
+     * Keep contact values out of audit history, including when a field is cleared.
+     */
+    private function auditProperties(array $before, array $after): array
+    {
+        $properties = [];
+
+        foreach ($before as $key => $old) {
+            if ($old === $after[$key]) {
+                continue;
+            }
+
+            if (in_array($key, ApplicationSetting::CONTACT_FIELDS, true)) {
+                $properties['changed_contact_fields'][] = $key;
+
+                continue;
+            }
+
+            $properties['changes'][$key] = [
+                'old' => $old,
+                'new' => $after[$key],
+            ];
+        }
+
+        return $properties;
     }
 
     /**

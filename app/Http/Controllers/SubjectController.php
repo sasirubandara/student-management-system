@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TimetableEntry;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Timetables\TimetableTransaction;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class SubjectController extends Controller
 {
@@ -66,6 +68,9 @@ class SubjectController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Subject::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'code' => ['required', 'string', 'max:20', 'unique:subjects,code'],
@@ -80,17 +85,27 @@ class SubjectController extends Controller
         ]);
 
         $subject = DB::transaction(function () use (
+            $actor,
             $validated,
             $auditLogger
         ): Subject {
             $subject = Subject::create($validated);
+
+            if (
+                ! $subject->wasRecentlyCreated
+                || ! $subject->exists
+                || $subject->getKey() === null
+            ) {
+                throw new RuntimeException('Subject creation was not persisted.');
+            }
 
             $auditLogger->record(
                 'subject.created',
                 $subject,
                 [
                     'changed_fields' => array_keys($validated),
-                ]
+                ],
+                actor: $actor
             );
 
             return $subject;
@@ -131,6 +146,9 @@ class SubjectController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $subject);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
 
@@ -153,6 +171,7 @@ class SubjectController extends Controller
         ]);
 
         $timetableTransaction->run(function () use (
+            $actor,
             $subject,
             $validated,
             $auditLogger
@@ -207,14 +226,17 @@ class SubjectController extends Controller
                 }
             }
 
-            $lockedSubject->save();
+            if (! $lockedSubject->save()) {
+                throw new RuntimeException('Subject update was cancelled.');
+            }
 
             $auditLogger->record(
                 'subject.updated',
                 $lockedSubject,
                 [
                     'changed_fields' => $changedFields,
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -226,13 +248,18 @@ class SubjectController extends Controller
 - Soft-delete a subject.
      */
     public function destroy(
+        Request $request,
         Subject $subject,
         AuditLogger $auditLogger,
         TimetableTransaction $timetableTransaction
     ): RedirectResponse {
         Gate::authorize('delete', $subject);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $timetableTransaction->run(function () use (
+            $actor,
             $subject,
             $auditLogger
         ): void {
@@ -281,12 +308,15 @@ class SubjectController extends Controller
                 'changed_fields' => ['deleted_at'],
             ];
 
-            $lockedSubject->delete();
+            if (! $lockedSubject->delete()) {
+                throw new RuntimeException('Subject archive was cancelled.');
+            }
 
             $auditLogger->record(
                 'subject.archived',
                 $lockedSubject,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
         });
 

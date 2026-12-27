@@ -11,6 +11,12 @@ class ApplicationSetting extends Model
      */
     public const SETTINGS_ID = 1;
 
+    public const CONTACT_FIELDS = [
+        'institution_email',
+        'institution_phone',
+        'institution_address',
+    ];
+
     /**
      * Supported date display formats.
      */

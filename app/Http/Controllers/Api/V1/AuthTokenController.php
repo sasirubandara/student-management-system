@@ -2,17 +2,19 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\ApiCredentialsRejected;
 use App\Http\Controllers\Controller;
 use App\Services\ApiTokenService;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthTokenController extends Controller
 {
     public function store(
         Request $request,
-        ApiTokenService $apiTokenService
+        ApiTokenService $apiTokenService,
+        AuditLogger $auditLogger
     ): JsonResponse {
         $credentials = $request->validate([
             'email' => [
@@ -30,10 +32,17 @@ class AuthTokenController extends Controller
             ],
         ]);
 
-        $token = $apiTokenService->issue(
-            $credentials['email'],
-            $credentials['password']
-        );
+        try {
+            $token = $apiTokenService->issue(
+                $credentials['email'],
+                $credentials['password']
+            );
+        } catch (ApiCredentialsRejected $exception) {
+            // The issuance transaction has already unwound, including any locked recheck.
+            $auditLogger->recordFailedApiLogin($request->ip());
+
+            throw $exception;
+        }
 
         return response()->json([
             'message' => 'API token issued successfully.',
@@ -57,17 +66,15 @@ class AuthTokenController extends Controller
         ]);
     }
 
-    public function destroy(Request $request): JsonResponse
-    {
-        $token = $request->user()->currentAccessToken();
-
-        if (! $token instanceof PersonalAccessToken) {
+    public function destroy(
+        Request $request,
+        ApiTokenService $apiTokenService
+    ): JsonResponse {
+        if (! $apiTokenService->revokeCurrent($request->user())) {
             return response()->json([
                 'message' => 'A valid API token is required.',
             ], 401);
         }
-
-        $token->delete();
 
         return response()->json([
             'message' => 'API token revoked successfully.',

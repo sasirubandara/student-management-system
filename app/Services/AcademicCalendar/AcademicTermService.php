@@ -9,6 +9,7 @@ use Closure;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class AcademicTermService
 {
@@ -42,6 +43,14 @@ class AcademicTermService
                 );
 
                 $academicTerm = AcademicTerm::query()->create($validated);
+
+                if (
+                    ! $academicTerm->wasRecentlyCreated
+                    || ! $academicTerm->exists
+                    || $academicTerm->getKey() === null
+                ) {
+                    throw new RuntimeException('Academic term creation was not persisted.');
+                }
 
                 if ($onWritten !== null) {
                     $onWritten(
@@ -126,7 +135,9 @@ class AcademicTermService
                 );
 
                 if ($changedFields !== []) {
-                    $term->save();
+                    if (! $term->save()) {
+                        throw new RuntimeException('Academic term update was cancelled.');
+                    }
 
                     if ($onWritten !== null) {
                         $onWritten(

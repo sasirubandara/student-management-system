@@ -11,6 +11,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 
 class ReportExportRequestCreator
 {
@@ -109,12 +110,22 @@ class ReportExportRequestCreator
             $filters = $validated['filters'] ?? [];
         }
 
-        return ReportExportRequest::create([
+        $export = ReportExportRequest::create([
             'requested_by' => $requester->id,
             'report_type' => $type,
             'format' => $base['format'],
             'filters' => $filters,
             'status' => ReportExportRequest::STATUS_PENDING,
         ]);
+
+        if (
+            ! $export->wasRecentlyCreated
+            || ! $export->exists
+            || $export->getKey() === null
+        ) {
+            throw new RuntimeException('Report export request was not persisted.');
+        }
+
+        return $export;
     }
 }

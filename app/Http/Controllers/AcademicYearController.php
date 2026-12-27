@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreAcademicYearRequest;
 use App\Http\Requests\UpdateAcademicYearRequest;
 use App\Models\AcademicYear;
+use App\Models\User;
 use App\Services\AcademicCalendar\AcademicYearService;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
@@ -67,18 +68,22 @@ class AcademicYearController extends Controller
         AcademicYearService $service,
         AuditLogger $auditLogger
     ): RedirectResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $academicYear = $service->create(
             $request->validated(),
             function (
                 AcademicYear $year,
                 array $changedFields
-            ) use ($auditLogger): void {
+            ) use ($actor, $auditLogger): void {
                 $auditLogger->record(
                     'academic_year.created',
                     $year,
                     [
                         'changed_fields' => $changedFields,
-                    ]
+                    ],
+                    actor: $actor
                 );
             }
         );
@@ -122,19 +127,23 @@ class AcademicYearController extends Controller
         AcademicYearService $service,
         AuditLogger $auditLogger
     ): RedirectResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $academicYear = $service->update(
             $academicYear,
             $request->validated(),
             function (
                 AcademicYear $year,
                 array $changedFields
-            ) use ($auditLogger): void {
+            ) use ($actor, $auditLogger): void {
                 $auditLogger->record(
                     'academic_year.updated',
                     $year,
                     [
                         'changed_fields' => $changedFields,
-                    ]
+                    ],
+                    actor: $actor
                 );
             }
         );

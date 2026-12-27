@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class SessionLifecycleService
 {
@@ -14,8 +15,10 @@ class SessionLifecycleService
      *
      * The caller must hold the user record lock within
      * the surrounding security lifecycle transaction.
+     *
+     * @return int Number of personal access token rows deleted.
      */
-    public function advanceAuthenticationVersion(User $user): void
+    public function advanceAuthenticationVersion(User $user): int
     {
         $user->forceFill([
             'auth_version' => $user->auth_version + 1,
@@ -23,7 +26,7 @@ class SessionLifecycleService
 
         $this->rotateRememberToken($user);
 
-        $this->revokeApiTokens($user);
+        return $this->revokeApiTokens($user);
     }
 
     /**
@@ -35,7 +38,9 @@ class SessionLifecycleService
             Str::random(60)
         );
 
-        $user->save();
+        if (! $user->save()) {
+            throw new RuntimeException('Account security update was cancelled.');
+        }
     }
 
     /**

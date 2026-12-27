@@ -7,6 +7,7 @@ use App\Models\Examination;
 use App\Models\ReportExportRequest;
 use App\Models\Student;
 use App\Services\AuditLogger;
+use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportFileGenerator;
 use App\Services\Reports\ReportExportPath;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -144,6 +145,22 @@ class GenerateReportExport implements ShouldQueue
             return;
         }
 
+        ReportExportContent::assertValidSignature($content, $export->format);
+
+        $exportId = $export->id;
+        $cleanup = static function () use ($disk, $path, $exportId): void {
+            try {
+                if (! $disk->delete($path)) {
+                    throw new RuntimeException('Private report file cleanup failed.');
+                }
+            } catch (Throwable $cleanupException) {
+                Log::warning('Report export cleanup failed after generation error.', [
+                    'report_export_request_id' => $exportId,
+                    'exception_type' => $cleanupException::class,
+                ]);
+            }
+        };
+
         try {
             if (! $disk->put($path, $content)) {
                 throw new RuntimeException(
@@ -190,25 +207,14 @@ class GenerateReportExport implements ShouldQueue
                 );
             });
         } catch (Throwable $exception) {
-            try {
-                if (! $disk->delete($path)) {
-                    throw new RuntimeException(
-                        'Private report file cleanup failed.'
-                    );
-                }
-            } catch (Throwable $cleanupException) {
-                // Keep the original failure available to the queue worker.
-                // A later cleanup pass must remove any remaining private file.
-                Log::warning(
-                    'Report export cleanup failed after generation error.',
-                    [
-                        'report_export_request_id' => $export->id,
-                        'exception_type' => $cleanupException::class,
-                    ]
-                );
-            }
+            $cleanup();
 
             throw $exception;
+        }
+
+        // A successful nested completion can still be rolled back by its caller.
+        if (DB::transactionLevel() > 0) {
+            DB::afterRollBack($cleanup);
         }
     }
 

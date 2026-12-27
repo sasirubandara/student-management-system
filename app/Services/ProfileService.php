@@ -11,7 +11,8 @@ use Illuminate\Validation\ValidationException;
 class ProfileService
 {
     public function __construct(
-        private readonly SessionLifecycleService $sessionLifecycleService
+        private readonly SessionLifecycleService $sessionLifecycleService,
+        private readonly AuditLogger $auditLogger
     ) {}
 
     /**
@@ -116,13 +117,19 @@ class ProfileService
 
             $profile->password = $newPassword;
 
-            $this->sessionLifecycleService->advanceAuthenticationVersion(
+            $revokedCount = $this->sessionLifecycleService->advanceAuthenticationVersion(
                 $profile
             );
 
             $this->sessionLifecycleService->revokeDatabaseSessions(
                 $profile
             );
+
+            $this->auditLogger->recordPasswordChange($profile);
+
+            if ($revokedCount > 0) {
+                $this->auditLogger->recordPasswordTokenRevocations($profile, $revokedCount);
+            }
 
             return $profile;
         }, 3);

@@ -169,20 +169,20 @@ Both workers must use distinct MySQL connections. The test does not require a pr
 
 ## Token issuance and password changes
 
-The workflow step **Verify token issuance and password change ordering** runs `tests/Integration/MySQL/api-token-concurrency.php` twice. The step sets `RUN_API_TOKEN_RACES=1` in the isolated CI job. Each invocation reuses the post-migration environment checks and requires InnoDB for `users` and `personal_access_tokens`.
+The **Verify token lifecycle and audit concurrency** step runs four service-level scenarios in separate PHP processes. Each invocation of `tests/Integration/MySQL/api-token-concurrency.php` requires the isolated Linux CI environment, the post-migration checks, `RUN_API_TOKEN_RACES=1` and InnoDB for `users`, `personal_access_tokens` and `audit_logs`.
 
-| Run | First transaction | Competing operation | Required outcome |
-|---|---|---|---|
-| `password-first` | The parent holds the password update open | The child starts issuance using the previously committed password | The locked reread sees the changed account and the service rejects the stale credentials |
-| `issuance-first` | The parent locks the user during issuance | The child starts the password update before Sanctum inserts the token | The password update revokes both the original and newly issued tokens |
+| Scenario | Competing operations | Required committed audit history |
+|---|---|---|
+| `password-first` | The password change holds the account lock. Issuance reads the old credentials and fails the locked recheck. | `auth.password_changed`, then `auth.api_tokens_revoked` with count 1 |
+| `issuance-first` | Issuance holds the lock while the password change waits. The change then removes both tokens. | `auth.api_token_issued`, `auth.password_changed`, then `auth.api_tokens_revoked` with count 2 |
+| `revoke-commit` | Two requests target the same token. The parent commits and the waiting worker rejects its stale token. | Exactly one `auth.api_token_revoked` from the parent |
+| `revoke-rollback` | The parent throws after the audit insert. Its deletion and audit roll back, then the waiting worker revokes the restored token. | Exactly one `auth.api_token_revoked` from the worker |
 
-The parent starts a PHP child through Symfony Process. It compares MySQL connection IDs and polls `SHOW FULL PROCESSLIST` for the child's `users` locking read with `FOR UPDATE` active for at least one second. This observes a competing statement while the parent holds the row. It does not inspect the InnoDB lock graph.
+The setup tokens are created directly through Sanctum. The test checks the actor, target, event order and exact permitted metadata. The password cases verify the replacement password, one authentication version increment and no surviving tokens. The revocation cases verify that the sibling token remains usable and the uncommitted audit is invisible to the worker. The harness calls services directly. HTTP rejection logging, including `auth.api_login_failed`, is covered by the API feature suite.
 
-Each run checks the replacement password, a single authentication version increment and zero remaining tokens for the synthetic user. The worker also checks that the original token and any newly issued token no longer resolve. Cleanup stops a running child and removes the synthetic account and its tokens.
+The parent starts a Symfony Process worker and compares MySQL connection IDs. It polls `SHOW FULL PROCESSLIST` for the worker's `users` locking read with `FOR UPDATE` active for at least one second. This observes a competing statement while the parent holds the row. It does not inspect the InnoDB lock graph. Never print raw process lists, credentials or bearer tokens.
 
-The observation deadline is 12 seconds, the MySQL session lock wait timeout is 18 seconds and the child process timeout is 25 seconds. The workflow bounds each ordering to 40 seconds with a five-second termination grace period. If the observation times out, check that the CI user can see its own connections and that both services still lock the user row. Do not print raw process lists or bearer credentials.
-
-Look for both `PASS: password-first` and `PASS: issuance-first` on the pull request revision. These are service-level checks. SQLite feature tests cover additional stale-state cases, including deactivation and reactivation. The MySQL worker does not run a competing deactivation.
+The observation deadline is 12 seconds, the MySQL lock wait timeout is 18 seconds and the child timeout is 25 seconds. Each scenario has a 40-second workflow timeout with a five-second termination grace period. Cleanup stops the worker and removes the synthetic account's audit fixtures, tokens and user. Verify a lock observation and a matching `PASS` line for each scenario on the pull request head. Competing account deactivation is outside these four scenarios.
 
 ## Concurrency Coordination
 

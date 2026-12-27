@@ -6,6 +6,7 @@ use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
 use App\Services\AuditLogger;
 use App\Services\Reports\ReportExportAccess;
+use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportPath;
 use App\Services\Reports\ReportExportRequestCreator;
 use Illuminate\Http\JsonResponse;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class ReportExportRequestController extends Controller
 {
@@ -155,36 +157,51 @@ class ReportExportRequestController extends Controller
 
         abort_unless($disk->exists($expectedPath), 404);
 
-        $contentType = $export->format === ReportExportRequest::FORMAT_PDF
-            ? 'application/pdf'
-            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        $stream = $disk->readStream($expectedPath);
+        abort_unless(is_resource($stream), 404);
 
-        $filename = 'academic-'
-            .$export->report_type
-            .'-report.'
-            .$export->format;
+        try {
+            abort_unless(ReportExportContent::validateStream($stream, $export->format), 404);
 
-        $response = $disk->download(
-            $expectedPath,
-            $filename,
-            [
-                'Content-Type' => $contentType,
-                'Cache-Control' => 'private, no-store',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
-        );
+            $metadata = fstat($stream);
+            abort_unless(isset($metadata['size']), 404);
 
-        // Records download initiation, not confirmed transfer completion.
-        $auditLogger->record(
-            event: 'reports.export.downloaded',
-            auditable: $export,
-            properties: [
-                'report_type' => $export->report_type,
-                'format' => $export->format,
-            ],
-            actor: $request->user()
-        );
+            $filename = 'academic-'.$export->report_type.'-report.'.$export->format;
+            $response = response()->streamDownload(
+                static function () use ($stream): void {
+                    try {
+                        fpassthru($stream);
+                    } finally {
+                        fclose($stream);
+                    }
+                },
+                $filename,
+                [
+                    'Content-Type' => ReportExportContent::mimeType($export->format),
+                    'Content-Length' => (string) $metadata['size'],
+                    'Cache-Control' => 'private, no-store',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]
+            );
 
-        return $response;
+            // Record initiation before releasing the stream to the client.
+            DB::transaction(function () use ($auditLogger, $export, $request): void {
+                $auditLogger->record(
+                    event: 'reports.export.downloaded',
+                    auditable: $export,
+                    properties: [
+                        'report_type' => $export->report_type,
+                        'format' => $export->format,
+                    ],
+                    actor: $request->user()
+                );
+            });
+
+            return $response;
+        } catch (Throwable $exception) {
+            fclose($stream);
+
+            throw $exception;
+        }
     }
 }

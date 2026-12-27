@@ -91,6 +91,7 @@ class StudentDocumentController extends Controller
      * may delete student documents.
      */
     public function destroy(
+        Request $request,
         Student $student,
         StudentDocument $document,
         AuditLogger $auditLogger
@@ -98,10 +99,14 @@ class StudentDocumentController extends Controller
         // The existing StudentPolicy restricts this ability to administrators.
         Gate::authorize('delete', $student);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $documentId = $document->getKey();
 
         // Delete the database record and create its audit entry together.
         $filePath = DB::transaction(function () use (
+            $actor,
             $student,
             $documentId,
             $auditLogger
@@ -131,39 +136,30 @@ class StudentDocumentController extends Controller
                 'changed_fields' => ['deleted'],
             ];
 
-            $scopedDocument->delete();
+            if (! $scopedDocument->delete()) {
+                throw new RuntimeException('Student document deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'student.document_deleted',
                 $scopedDocument,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
 
             return $path;
         });
 
-        // Remove the physical file after the database transaction commits.
-        $disk = Storage::disk('student_documents');
+        // A surrounding transaction may still restore the document on rollback.
+        $studentId = $student->getKey();
+        $cleanupFailed = false;
 
-        try {
-            if ($disk->exists($filePath)) {
-                $deleted = $disk->delete($filePath);
+        DB::afterCommit(function () use ($filePath, $studentId, $documentId, &$cleanupFailed): void {
+            $cleanupFailed = ! $this->removePrivateFile($filePath, $studentId, $documentId);
+        });
 
-                if (! $deleted && $disk->exists($filePath)) {
-                    throw new RuntimeException(
-                        'The private document file could not be deleted.'
-                    );
-                }
-            }
-        } catch (Throwable $exception) {
-            // The database record and audit entry are already committed.
-            // Keep the remaining file private and log the cleanup failure.
-            Log::warning('Student document file cleanup failed.', [
-                'student_document_id' => $documentId,
-                'student_id' => $student->getKey(),
-                'exception' => $exception->getMessage(),
-            ]);
-
+        // Only an immediately executed callback can change this response.
+        if ($cleanupFailed) {
             return redirect()
                 ->route('students.documents.index', $student)
                 ->with(
@@ -191,6 +187,9 @@ class StudentDocumentController extends Controller
 
         // The user must also have permission to create student records.
         Gate::authorize('create', Student::class);
+
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
         $validated = $request->validate([
             'title' => [
@@ -237,25 +236,30 @@ class StudentDocumentController extends Controller
             ]),
         };
 
-        $actor = $request->user();
-
         // Generate a unique filename rather than trusting the original name.
         $filename = Str::uuid()->toString().'.'.$extension;
 
         // Keep each student's documents in a separate directory.
         $directory = 'students/'.$student->getKey();
 
-        $storedPath = null;
+        // Storage may leave partial bytes even when it never returns a path.
+        $storedPath = $directory.'/'.$filename;
+        $studentId = $student->getKey();
+        $rollbackRegistered = false;
+
+        if (Storage::disk('student_documents')->exists($storedPath)) {
+            throw new RuntimeException('The document destination is already in use.');
+        }
 
         try {
             // Store the file using the private student documents disk.
-            $storedPath = $file->storeAs(
+            $writtenPath = $file->storeAs(
                 $directory,
                 $filename,
                 'student_documents'
             );
 
-            if ($storedPath === false) {
+            if ($writtenPath !== $storedPath) {
                 throw new RuntimeException(
                     'The document could not be stored.'
                 );
@@ -270,8 +274,15 @@ class StudentDocumentController extends Controller
                 $storedPath,
                 $mimeType,
                 $auditLogger,
-                $notificationService
+                $notificationService,
+                $studentId,
+                &$rollbackRegistered
             ): void {
+                DB::afterRollBack(function () use ($storedPath, $studentId): void {
+                    $this->removePrivateFile($storedPath, $studentId);
+                });
+                $rollbackRegistered = true;
+
                 $document = $student->documents()->create([
                     'uploaded_by' => $actor->getKey(),
 
@@ -292,6 +303,10 @@ class StudentDocumentController extends Controller
                     'description' => $validated['description'] ?? null,
                 ]);
 
+                if (! $document->wasRecentlyCreated || ! $document->exists || $document->getKey() === null) {
+                    throw new RuntimeException('Student document creation was not persisted.');
+                }
+
                 $auditLogger->record(
                     'student.document_uploaded',
                     $document,
@@ -300,7 +315,8 @@ class StudentDocumentController extends Controller
                         'category' => $document->category,
                         'mime_type' => $document->mime_type,
                         'file_size' => $document->file_size,
-                    ]
+                    ],
+                    actor: $actor
                 );
 
                 // Notify other active users about the document upload.
@@ -326,27 +342,9 @@ class StudentDocumentController extends Controller
                 );
             });
         } catch (Throwable $exception) {
-            // Clean up the uploaded file if the database operation fails.
-            if (is_string($storedPath)) {
-                try {
-                    $disk = Storage::disk('student_documents');
-
-                    if ($disk->exists($storedPath)) {
-                        $deleted = $disk->delete($storedPath);
-
-                        if (! $deleted && $disk->exists($storedPath)) {
-                            throw new RuntimeException(
-                                'The uploaded document could not be cleaned up.'
-                            );
-                        }
-                    }
-                } catch (Throwable $cleanupException) {
-                    Log::warning('Student document upload cleanup failed.', [
-                        'student_id' => $student->getKey(),
-                        'file_path' => $storedPath,
-                        'exception' => $cleanupException->getMessage(),
-                    ]);
-                }
+            // Before the transaction takes ownership, handle storage and transaction startup failures here.
+            if (! $rollbackRegistered) {
+                $this->removePrivateFile($storedPath, $studentId);
             }
 
             throw $exception;
@@ -355,5 +353,31 @@ class StudentDocumentController extends Controller
         return redirect()
             ->route('students.documents.index', $student)
             ->with('success', 'Student document uploaded successfully.');
+    }
+
+    private function removePrivateFile(string $path, int $studentId, ?int $documentId = null): bool
+    {
+        try {
+            $disk = Storage::disk('student_documents');
+
+            if (! $disk->exists($path) || $disk->delete($path) || ! $disk->exists($path)) {
+                return true;
+            }
+        } catch (Throwable) {
+            // Storage exceptions may contain private paths. Use the same warning as a failed delete.
+        }
+
+        $context = ['student_id' => $studentId];
+        $message = 'Student document upload cleanup failed.';
+
+        if ($documentId !== null) {
+            $context['student_document_id'] = $documentId;
+            $message = 'Student document file cleanup failed.';
+        }
+
+        // A logging outage must not mask the original failure or interrupt other transaction callbacks.
+        rescue(static fn () => Log::warning($message, $context), report: false);
+
+        return false;
     }
 }
