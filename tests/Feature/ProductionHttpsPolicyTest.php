@@ -39,6 +39,10 @@ beforeEach(function (): void {
             'signed' => URL::signedRoute('https-policy.signed'),
         ]);
     });
+
+    // These test-only route names are registered after the application boots.
+    Route::getRoutes()->refreshNameLookups();
+    URL::setRoutes(Route::getRoutes());
 });
 
 afterEach(function (): void {
