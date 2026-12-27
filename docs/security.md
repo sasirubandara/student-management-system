@@ -425,6 +425,16 @@ Environment-specific security configuration should be managed outside committed 
 
 Never commit production credentials, application encryption keys, API tokens, or private student records.
 
+Use `.env.example` for local HTTP development and `.env.production.example` as a production configuration template. The production template deliberately leaves the application key, HTTPS URL and database credentials unpopulated. Keep the actual environment file outside version control and provision secrets through the deployment environment.
+
+Run the non-mutating configuration preflight after provisioning the environment and rebuilding the configuration cache:
+
+```bash
+php artisan security:check-production --require-production
+```
+
+The command reports fixed setting labels and remediation messages, never configuration values. It checks production environment selection, disabled debugging, encryption cipher and current/previous key compatibility, and an absolute HTTPS application URL without user information, query or fragment. The `--require-production` option rejects any other environment; without it, local and testing environments are skipped. Keys may use the raw format supported by Laravel or canonical base64 encoding. The check does not generate or rotate keys, contact infrastructure, or validate actual TLS, database connectivity or filesystem access. Do not regenerate the key on an existing deployment because encrypted data and sessions may become unreadable.
+
 ## Automated Security Regression Tests
 
 Run the dedicated security header tests:
