@@ -61,6 +61,60 @@ jobs:
           php artisan key:generate
           touch database/database.sqlite
 
+      - name: Verify production readiness with isolated configuration cache
+        shell: bash
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          APP_URL: https://student-management.example.test
+          APP_PREVIOUS_KEYS: ''
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          DB_URL: ''
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+          MAIL_MAILER: array
+          LOG_CHANNEL: stderr
+        run: |
+          set -euo pipefail
+          umask 077
+
+          cache_dir="$(mktemp -d "$RUNNER_TEMP/production-preflight.XXXXXX")"
+          export APP_CONFIG_CACHE="$cache_dir/config.php"
+          trap 'rm -f -- "$APP_CONFIG_CACHE"; rmdir -- "$cache_dir"' EXIT
+          export APP_KEY="$(php -r 'echo "base64:".base64_encode(str_repeat("k", 32));')"
+
+          php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+
+          # Runtime environment overrides cannot alter cached configuration.
+          APP_ENV=testing APP_DEBUG=true APP_KEY=invalid APP_URL=http://localhost \
+            php artisan security:check-production --require-production --no-interaction
+
+          # Rebuild an invalid cache; safe runtime values cannot hide cached errors.
+          APP_DEBUG=true APP_URL=https://private-cache-user:private-cache-password@student-management.example.test \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(APP_ENV=production APP_DEBUG=false APP_URL=https://student-management.example.test \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached production configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'APP_DEBUG' <<< "$output"
+          grep -Fq 'APP_URL' <<< "$output"
+          if [[ "$output" == *private-cache-user* || "$output" == *private-cache-password* ]]; then
+            echo 'Production configuration diagnostics exposed a confidential URL value.'
+            exit 1
+          fi
+
+          echo 'Cached production configuration and diagnostic privacy checks passed.'
+
       - name: Install JavaScript dependencies
         run: npm ci
 

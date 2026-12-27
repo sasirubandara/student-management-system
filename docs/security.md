@@ -435,6 +435,8 @@ php artisan security:check-production --require-production
 
 The command reports fixed setting labels and remediation messages, never configuration values. It checks production environment selection, disabled debugging, encryption cipher and current/previous key compatibility, and an absolute HTTPS application URL without user information, query or fragment. The `--require-production` option rejects any other environment; without it, local and testing environments are skipped. Keys may use the raw format supported by Laravel or canonical base64 encoding. The check does not generate or rotate keys, contact infrastructure, or validate actual TLS, database connectivity or filesystem access. Do not regenerate the key on an existing deployment because encrypted data and sessions may become unreadable.
 
+The preflight reads the resolved Laravel configuration, including when configuration is cached. CI creates an isolated temporary configuration cache using synthetic credentials, verifies both valid and invalid cached settings, and confirms that conflicting process environment values cannot override the cached result. The temporary cache is removed before the application regression suite; no production configuration or external service is used. Rebuild the deployment configuration cache whenever environment settings change, and run the preflight again before activating the release.
+
 ## Automated Security Regression Tests
 
 Run the dedicated security header tests:

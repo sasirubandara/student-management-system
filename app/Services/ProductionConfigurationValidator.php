@@ -39,18 +39,8 @@ class ProductionConfigurationValidator
                 $violations['APP_KEY'] = 'Configure an application encryption key compatible with the cipher.';
             }
 
-            $previousKeys = $this->config->get('app.previous_keys', []);
-
-            if (! is_array($previousKeys)) {
+            if (! $this->validPreviousKeys($this->config->get('app.previous_keys', []), $cipher)) {
                 $violations['APP_PREVIOUS_KEYS'] = 'Configure only valid previous encryption keys.';
-            } else {
-                foreach ($previousKeys as $previousKey) {
-                    if (! $this->validKey($previousKey, $cipher)) {
-                        $violations['APP_PREVIOUS_KEYS'] = 'Configure only valid previous encryption keys.';
-
-                        break;
-                    }
-                }
             }
         }
 
@@ -86,14 +76,29 @@ class ProductionConfigurationValidator
             $key = $decoded;
         }
 
-        return Encrypter::supported($key, $cipher);
+        return trim($key) !== '' && Encrypter::supported($key, $cipher);
+    }
+
+    private function validPreviousKeys(mixed $keys, string $cipher): bool
+    {
+        if (! is_array($keys)) {
+            return false;
+        }
+
+        foreach ($keys as $key) {
+            if (! $this->validKey($key, $cipher)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function validApplicationUrl(mixed $url): bool
     {
         if (
             ! is_string($url)
-            || trim($url) !== $url
+            || preg_match('/[\x00-\x20\x7f]/', $url) !== 0
             || str_contains($url, '\\')
             || filter_var($url, FILTER_VALIDATE_URL) === false
         ) {
