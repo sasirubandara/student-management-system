@@ -1,9 +1,11 @@
 <?php
 
 use Dotenv\Dotenv;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 
 beforeEach(function (): void {
     Request::setTrustedProxies([], 0);
@@ -355,3 +357,209 @@ it('documents explicit empty transport allowlists in both environment templates'
         ->and($template['SECURITY_TRUSTED_PROXIES'])->toBe('')
         ->and($template['SECURITY_TRUSTED_HOSTS'])->toBe('');
 })->with(['.env.example', '.env.production.example']);
+
+it('rejects ambiguous or unsupported trusted forwarded protocols without emitting HSTS', function (string $protocol): void {
+    config(['security.transport.trusted_proxies' => ['203.0.113.10']]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->getJson('https://school.example.test/__transport-trust-probe', [
+            'X-Forwarded-Proto' => $protocol,
+        ])
+        ->assertBadRequest()
+        ->assertJsonMissingPath('secure')
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'conflicting secure first' => ['https, http'],
+    'conflicting insecure first' => ['http, https'],
+    'repeated secure value' => ['https, https'],
+    'legacy truthy value' => ['on'],
+    'legacy numeric value' => ['1'],
+    'legacy ssl value' => ['ssl'],
+    'unsupported protocol' => ['private-protocol-marker'],
+    'quoted protocol' => ['"https"'],
+    'empty protocol' => [''],
+]);
+
+it('normalizes a single supported trusted forwarded protocol', function (): void {
+    config(['security.transport.trusted_proxies' => ['203.0.113.10']]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->getJson('http://school.example.test/__transport-trust-probe', [
+            'X-Forwarded-Proto' => ' HTTPS ',
+        ])
+        ->assertOk()
+        ->assertJsonPath('secure', true)
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+});
+
+it('ignores ambiguous protocol values from an untrusted source without rejecting direct HTTPS', function (): void {
+    config(['security.transport.trusted_proxies' => ['203.0.113.10']]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.20'])
+        ->getJson('https://school.example.test/__transport-trust-probe', [
+            'X-Forwarded-Proto' => 'http, https',
+        ])
+        ->assertOk()
+        ->assertJsonPath('secure', true)
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+});
+
+it('rejects malformed host authorities before routing without reflecting confidential header values', function (string $authority): void {
+    $request = Request::create('https://school.example.test/__transport-trust-probe', 'GET', [], [], [], [
+        'HTTP_ACCEPT' => 'application/json',
+    ]);
+    $request->headers->set('Host', $authority);
+    $kernel = app(Kernel::class);
+    $response = $kernel->handle($request);
+    $kernel->terminate($request, $response);
+
+    TestResponse::fromBaseResponse($response)
+        ->assertBadRequest()
+        ->assertJsonMissingPath('secure')
+        ->assertDontSee('private-authority-marker')
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'out of range port' => ['school.example.test:65536'],
+    'zero port' => ['school.example.test:0'],
+    'negative port' => ['school.example.test:-1'],
+    'non-numeric port' => ['school.example.test:private-authority-marker'],
+    'multiple authorities' => ['school.example.test, private-authority-marker.example.test'],
+    'userinfo' => ['private-authority-marker@school.example.test'],
+    'path injection' => ['school.example.test/private-authority-marker'],
+    'empty host' => [''],
+]);
+
+it('allows an explicit valid port on a canonical production host', function (): void {
+    $this->getJson('https://school.example.test:8443/__transport-trust-probe')
+        ->assertOk()
+        ->assertJsonPath('host', 'school.example.test')
+        ->assertJsonPath('port', 8443);
+});
+
+it('rejects valid aliases when the canonical application URL is invalid', function (): void {
+    config([
+        'app.url' => 'http://school.example.test',
+        'security.transport.trusted_hosts' => ['portal.example.test'],
+    ]);
+
+    $this->getJson('https://portal.example.test/__transport-trust-probe')
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('keeps only the canonical host if any configured alias is invalid', function (): void {
+    config(['security.transport.trusted_hosts' => ['portal.example.test', '']]);
+
+    $this->getJson('https://portal.example.test/__transport-trust-probe')
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security');
+
+    $this->getJson('https://school.example.test/__transport-trust-probe')
+        ->assertOk()
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+});
+
+it('fails closed for non-list or malformed proxy configurations', function (array $proxies): void {
+    config(['security.transport.trusted_proxies' => $proxies]);
+
+    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('SECURITY_TRUSTED_PROXIES');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->getJson('http://school.example.test/__transport-trust-probe', [
+            'X-Forwarded-Proto' => 'https',
+        ])
+        ->assertOk()
+        ->assertJsonPath('secure', false)
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'associative list' => [['proxy' => '203.0.113.10']],
+    'empty entry' => [['203.0.113.10', '']],
+    'framework shortcut' => [['203.0.113.10', 'private_ranges']],
+    'server variable shortcut' => [['203.0.113.10', 'REMOTE_ADDR']],
+    'boolean entry' => [['203.0.113.10', true]],
+    'noncanonical mask' => [['203.0.113.10/032']],
+    'control character' => [["203.0.113.10\n"]],
+]);
+
+it('honors exact address prefix lengths without trusting adjacent peers', function (string $proxy, string $trusted, string $untrusted): void {
+    config(['security.transport.trusted_proxies' => [$proxy]]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $trusted])
+        ->getJson('http://school.example.test/__transport-trust-probe', ['X-Forwarded-Proto' => 'https'])
+        ->assertOk()
+        ->assertJsonPath('secure', true);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $untrusted])
+        ->getJson('http://school.example.test/__transport-trust-probe', ['X-Forwarded-Proto' => 'https'])
+        ->assertOk()
+        ->assertJsonPath('secure', false)
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'IPv4 host prefix' => ['203.0.113.10/32', '203.0.113.10', '203.0.113.11'],
+    'IPv6 host prefix' => ['2001:db8::10/128', '2001:db8::10', '2001:db8::11'],
+]);
+
+it('applies HSTS on recognized HTTPS errors but not on spoofed HTTP errors', function (): void {
+    config(['security.transport.trusted_proxies' => ['203.0.113.10']]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->getJson('http://school.example.test/__missing-transport-route', ['X-Forwarded-Proto' => 'https'])
+        ->assertNotFound()
+        ->assertHeader('Strict-Transport-Security', 'max-age=300');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.20'])
+        ->getJson('http://school.example.test/__missing-transport-route', ['X-Forwarded-Proto' => 'https'])
+        ->assertNotFound()
+        ->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('removes an application-supplied HSTS header when transport policy does not allow it', function (bool $enabled, string $scheme): void {
+    config(['security.headers.hsts.enabled' => $enabled]);
+
+    Route::get('/__transport-hsts-override', fn () => response('ok')
+        ->header('Strict-Transport-Security', 'max-age=999'));
+
+    $this->get($scheme.'://school.example.test/__transport-hsts-override')
+        ->assertOk()
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'HTTP even when enabled' => [true, 'http'],
+    'HTTPS when disabled' => [false, 'https'],
+]);
+
+it('rejects missing or repeated production Host headers', function (array $values): void {
+    $request = Request::create('https://school.example.test/__transport-trust-probe', 'GET', [], [], [], [
+        'HTTP_ACCEPT' => 'application/json',
+    ]);
+
+    $request->headers->set('Host', $values);
+    $kernel = app(Kernel::class);
+    $response = $kernel->handle($request);
+    $kernel->terminate($request, $response);
+
+    TestResponse::fromBaseResponse($response)
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security');
+})->with([
+    'missing header' => [[]],
+    'duplicate header' => [['school.example.test', 'school.example.test']],
+]);
+
+it('rejects multiple separate forwarded protocol header values from a trusted proxy', function (): void {
+    config(['security.transport.trusted_proxies' => ['203.0.113.10']]);
+
+    $request = Request::create('https://school.example.test/__transport-trust-probe', 'GET', [], [], [], [
+        'HTTP_ACCEPT' => 'application/json',
+        'REMOTE_ADDR' => '203.0.113.10',
+    ]);
+
+    $request->headers->set('X-Forwarded-Proto', ['https', 'http']);
+    $kernel = app(Kernel::class);
+    $response = $kernel->handle($request);
+    $kernel->terminate($request, $response);
+
+    TestResponse::fromBaseResponse($response)
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security');
+});

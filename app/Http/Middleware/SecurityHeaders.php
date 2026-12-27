@@ -74,9 +74,12 @@ class SecurityHeaders
         Response $response
     ): void {
         if (
-            ! config('security.headers.hsts.enabled', false)
+            $request->attributes->get(ConfigureTransportTrust::REJECTED_ATTRIBUTE, false)
+            || ! config('security.headers.hsts.enabled', false)
             || ! $request->isSecure()
         ) {
+            $response->headers->remove('Strict-Transport-Security');
+
             return;
         }
 

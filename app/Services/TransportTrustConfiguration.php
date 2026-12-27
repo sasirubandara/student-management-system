@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Closure;
 use Illuminate\Contracts\Config\Repository;
 
 class TransportTrustConfiguration
@@ -15,19 +16,10 @@ class TransportTrustConfiguration
      */
     public function trustedProxies(): ?array
     {
-        $proxies = $this->config->get('security.transport.trusted_proxies', []);
-
-        if (! is_array($proxies) || ! array_is_list($proxies)) {
-            return null;
-        }
-
-        foreach ($proxies as $proxy) {
-            if (! is_string($proxy) || ! $this->validProxy($proxy)) {
-                return null;
-            }
-        }
-
-        return $proxies;
+        return $this->validatedList(
+            $this->config->get('security.transport.trusted_proxies', []),
+            $this->validProxy(...),
+        );
     }
 
     /**
@@ -35,19 +27,12 @@ class TransportTrustConfiguration
      */
     public function trustedHosts(): ?array
     {
-        $hosts = $this->config->get('security.transport.trusted_hosts', []);
+        $hosts = $this->validatedList(
+            $this->config->get('security.transport.trusted_hosts', []),
+            $this->validHostname(...),
+        );
 
-        if (! is_array($hosts) || ! array_is_list($hosts)) {
-            return null;
-        }
-
-        foreach ($hosts as $host) {
-            if (! is_string($host) || ! $this->validHostname($host)) {
-                return null;
-            }
-        }
-
-        return array_map(strtolower(...), $hosts);
+        return $hosts === null ? null : array_map(strtolower(...), $hosts);
     }
 
     public function canonicalHost(): ?string
@@ -77,11 +62,79 @@ class TransportTrustConfiguration
             return null;
         }
 
-        return strtolower($parts['host']);
+        $host = strtolower($parts['host']);
+
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            return filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+                ? $host
+                : null;
+        }
+
+        return $this->validHostname($host) ? $host : null;
+    }
+
+    /**
+     * Match a literal production host, with an optional valid explicit port.
+     * A malformed canonical URL prevents all production authorities from being accepted.
+     */
+    public function allowsAuthority(string $authority): bool
+    {
+        $canonical = $this->canonicalHost();
+
+        if ($canonical === null) {
+            return false;
+        }
+
+        $authority = strtolower($authority);
+
+        foreach ([$canonical, ...($this->trustedHosts() ?? [])] as $host) {
+            if ($authority === $host) {
+                return true;
+            }
+
+            if (! str_starts_with($authority, $host.':')) {
+                continue;
+            }
+
+            $port = substr($authority, strlen($host) + 1);
+
+            if (
+                preg_match('/\A[0-9]{1,5}\z/', $port) === 1
+                && (int) $port >= 1
+                && (int) $port <= 65535
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  Closure(string): bool  $valid
+     * @return list<string>|null
+     */
+    private function validatedList(mixed $values, Closure $valid): ?array
+    {
+        if (! is_array($values) || ! array_is_list($values)) {
+            return null;
+        }
+
+        foreach ($values as $value) {
+            if (! is_string($value) || ! $valid($value)) {
+                return null;
+            }
+        }
+
+        return $values;
     }
 
     private function validProxy(string $proxy): bool
     {
+        if (preg_match('/\A[0-9a-f:.\/]+\z/i', $proxy) !== 1) {
+            return false;
+        }
+
         $parts = explode('/', $proxy);
 
         if (count($parts) === 1) {
@@ -108,7 +161,7 @@ class TransportTrustConfiguration
 
     private function validHostname(string $host): bool
     {
-        return $host !== ''
+        return preg_match('/\A[a-z0-9.-]+\z/i', $host) === 1
             && filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
     }
 }

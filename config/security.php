@@ -7,7 +7,9 @@ $allowlist = static function (mixed $value): mixed {
         return $value;
     }
 
-    return trim($value) === '' ? [] : array_map(trim(...), explode(',', $value));
+    return trim($value, " \t") === ''
+        ? []
+        : array_map(static fn (string $entry): string => trim($entry, " \t"), explode(',', $value));
 };
 
 return [

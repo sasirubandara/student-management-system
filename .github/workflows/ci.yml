@@ -76,6 +76,11 @@ jobs:
           QUEUE_CONNECTION: sync
           MAIL_MAILER: array
           LOG_CHANNEL: stderr
+          SECURITY_TRUSTED_PROXIES: '203.0.113.10, 2001:db8:abcd::/48'
+          SECURITY_TRUSTED_HOSTS: ' portal.example.test '
+          SECURITY_HSTS_ENABLED: 'true'
+          SECURITY_HSTS_MAX_AGE: '300'
+          SECURITY_HSTS_INCLUDE_SUBDOMAINS: 'false'
         run: |
           set -euo pipefail
           umask 077
@@ -91,6 +96,10 @@ jobs:
           # Runtime environment overrides cannot alter cached configuration.
           APP_ENV=testing APP_DEBUG=true APP_KEY=invalid APP_URL=http://localhost \
             php artisan security:check-production --require-production --no-interaction
+
+          # A separate HTTP kernel process must use cached values, not runtime overrides.
+          APP_ENV=testing SECURITY_TRUSTED_PROXIES='*' SECURITY_TRUSTED_HOSTS='*' SECURITY_HSTS_ENABLED=false \
+            php tests/Integration/Production/transport-cache.php valid
 
           # Rebuild an invalid cache; safe runtime values cannot hide cached errors.
           APP_DEBUG=true APP_URL=https://private-cache-user:private-cache-password@student-management.example.test \
@@ -112,6 +121,31 @@ jobs:
             echo 'Production configuration diagnostics exposed a confidential URL value.'
             exit 1
           fi
+
+          # Mixed valid and invalid entries must remain invalid after caching.
+          SECURITY_TRUSTED_PROXIES='203.0.113.10, private-cache-proxy-marker' \
+            SECURITY_TRUSTED_HOSTS='portal.example.test, private-cache-host-marker/path' \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(SECURITY_TRUSTED_PROXIES='203.0.113.10' SECURITY_TRUSTED_HOSTS='portal.example.test' \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached transport configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'SECURITY_TRUSTED_PROXIES' <<< "$output"
+          grep -Fq 'SECURITY_TRUSTED_HOSTS' <<< "$output"
+          if [[ "$output" == *private-cache-proxy-marker* || "$output" == *private-cache-host-marker* ]]; then
+            echo 'Production configuration diagnostics exposed confidential transport values.'
+            exit 1
+          fi
+
+          SECURITY_TRUSTED_PROXIES='203.0.113.10' SECURITY_TRUSTED_HOSTS='portal.example.test' \
+            php tests/Integration/Production/transport-cache.php invalid
 
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
