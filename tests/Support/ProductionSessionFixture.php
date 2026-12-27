@@ -35,6 +35,8 @@ class ProductionSessionFixture
         app()->forgetInstance('cookie');
         Facade::clearResolvedInstance('cookie');
         Auth::forgetGuards();
+        // DatabaseSessionHandler resolves the default guard through this binding.
+        app()->forgetInstance('auth.driver');
 
         app('redirect')->setSession(app('session.store'));
     }

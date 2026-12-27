@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\EnforceProductionCsrf;
 use App\Services\ProductionSessionConfiguration;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\Facades\RateLimiter;
@@ -19,6 +21,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Preserve Laravel's registered middleware identity and its route ordering.
+        $this->app->bind(PreventRequestForgery::class, EnforceProductionCsrf::class);
+
         $session = $this->app->make(ProductionSessionConfiguration::class);
 
         if ($session->isProduction() && $session->violations() !== []) {

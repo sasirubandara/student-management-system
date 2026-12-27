@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnforceProductionCsrf;
 use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
@@ -107,4 +108,8 @@ it('registers the authentication version middleware alias correctly', function (
         ->toBe(
             EnsureAuthenticationVersionIsCurrent::class
         );
+});
+
+it('resolves the native request forgery middleware through the production policy extension', function (): void {
+    expect(app(PreventRequestForgery::class))->toBeInstanceOf(EnforceProductionCsrf::class);
 });
