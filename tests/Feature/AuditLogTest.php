@@ -324,7 +324,7 @@ it('shows minimized historical activity details without rewriting stored history
         'user_agent' => 'private-device-marker',
         'created_at' => now(),
     ]);
-    $original = $entry->getRawOriginal();
+    $original = $entry->fresh()->getRawOriginal();
 
     $response = $this->actingAs($admin)->get(route('audit-logs.show', $entry));
     $response->assertOk()
