@@ -31,6 +31,13 @@ $app->make(ConsoleKernel::class)->bootstrap();
 $kernel = $app->make(Kernel::class);
 $kernel->bootstrap();
 
+// Laravel's console exception renderer must not turn an uncaught failure into exit 0.
+set_exception_handler(static function (Throwable $exception): void {
+    fwrite(STDERR, "Session cache verification failed: unexpected exception.\n");
+
+    exit(1);
+});
+
 $check = static function (bool $condition, string $label): void {
     if (! $condition) {
         fwrite(STDERR, 'Session cache verification failed: '.$label."\n");
@@ -139,6 +146,9 @@ if (in_array($mode, ['valid', 'minimum'], true)) {
 
     $response = $send('/api/v1/auth/token', 'POST');
     $check($response->getStatusCode() === 422 && $response->headers->getCookies() === [], 'stateless API validation preserved');
+
+    $response = $send('/api/v1/auth/me');
+    $check($response->getStatusCode() === 401 && $response->headers->getCookies() === [], 'stateless API authentication preserved');
 
     $check(DB::table('sessions')->count() === 0, 'rejected requests do not persist sessions');
 }

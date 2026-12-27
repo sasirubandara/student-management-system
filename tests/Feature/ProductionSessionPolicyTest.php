@@ -453,6 +453,7 @@ it('rejects malformed policy on real guest and protected web routes without star
 
     expect(DB::table('sessions')->count())->toBe(0);
 })->with([
+    'unsupported storage driver' => ['session.driver', 'private-session-edge-marker'],
     'invalid lifetime string' => ['session.lifetime', 'private-session-edge-marker'],
     'array lifetime' => ['session.lifetime', [120]],
     'malformed cookie name' => ['session.cookie', ['private-session-edge-marker']],

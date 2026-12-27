@@ -193,18 +193,37 @@ jobs:
           SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
             php tests/Integration/Production/transport-cache.php clear-hsts
 
+          # Require an explicit successful completion marker, not only a zero exit code.
+          run_session_cache_check() {
+            local mode="$1"
+            local output
+            if ! output="$(php tests/Integration/Production/session-cache.php "$mode" 2>&1)"; then
+              echo "Session cache verification process failed: $mode"
+              exit 1
+            fi
+            if ! grep -Fxq "Cached session policy verification passed: $mode" <<< "$output"; then
+              echo "Session cache verification did not reach completion: $mode"
+              exit 1
+            fi
+            if [[ "$output" == *private-cache-session-* || "$output" == *production.ERROR* ]]; then
+              echo "Session cache verification emitted unexpected diagnostic data: $mode"
+              exit 1
+            fi
+            echo "Cached session policy verification passed: $mode"
+          }
+
           # Verify the actual web session lifecycle using an isolated cached production profile.
           SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict \
             php artisan config:cache --no-interaction
           SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_SAME_SITE=none \
             php artisan security:check-production --require-production --no-interaction
           APP_ENV=testing SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_COOKIE=invalid \
-            php tests/Integration/Production/session-cache.php valid
+            run_session_cache_check valid
 
           SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict SESSION_LIFETIME=1 SESSION_EXPIRE_ON_CLOSE=true \
             php artisan config:cache --no-interaction
           SESSION_EXPIRE_ON_CLOSE=false SESSION_LIFETIME=120 \
-            php tests/Integration/Production/session-cache.php minimum
+            run_session_cache_check minimum
 
           SESSION_LIFETIME=120private-cache-session-lifetime \
             php artisan config:cache --no-interaction
@@ -220,7 +239,7 @@ jobs:
             echo 'Production diagnostics exposed a confidential session value.'
             exit 1
           fi
-          SESSION_LIFETIME=120 php tests/Integration/Production/session-cache.php invalid-lifetime
+          SESSION_LIFETIME=120 run_session_cache_check invalid-lifetime
 
           SESSION_DRIVER=private-cache-session-driver SESSION_SECURE_COOKIE=false SESSION_COOKIE=remember_web_private-cache-session-cookie \
             php artisan config:cache --no-interaction
@@ -240,7 +259,7 @@ jobs:
             exit 1
           fi
           SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
-            php tests/Integration/Production/session-cache.php invalid-cookie
+            run_session_cache_check invalid-cookie
 
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 

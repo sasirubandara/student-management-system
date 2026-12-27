@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Services\ProductionSessionConfiguration;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Redirector;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -17,7 +19,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $session = $this->app->make(ProductionSessionConfiguration::class);
+
+        if ($session->isProduction() && $session->violations() !== []) {
+            // Laravel's response factory resolves the redirector, which normally
+            // attaches the session store. Keep stateless responses available
+            // without resolving an unsafe driver or changing its configuration.
+            $this->app->singleton('redirect', fn ($app): Redirector => new Redirector($app['url']));
+        }
     }
 
     /**
