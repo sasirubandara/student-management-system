@@ -28,13 +28,16 @@ class ReportExportRequestController extends Controller
         ReportExportRequestCreator $creator,
         AuditLogger $auditLogger
     ): JsonResponse|RedirectResponse {
+        $actor = $request->user();
+
         $export = DB::transaction(function () use (
             $request,
             $creator,
-            $auditLogger
+            $auditLogger,
+            $actor
         ) {
             $export = $creator->create(
-                $request->user(),
+                $actor,
                 $request->all()
             );
 
@@ -45,7 +48,7 @@ class ReportExportRequestController extends Controller
                     'report_type' => $export->report_type,
                     'format' => $export->format,
                 ],
-                actor: $request->user()
+                actor: $actor
             );
 
             GenerateReportExport::dispatch($export->id)
@@ -113,8 +116,10 @@ class ReportExportRequestController extends Controller
         ReportExportAccess $access,
         AuditLogger $auditLogger
     ): StreamedResponse {
+        $actor = $request->user();
+
         $export = $access->findAuthorized(
-            $request->user(),
+            $actor,
             $exportUuid
         );
 
@@ -185,7 +190,7 @@ class ReportExportRequestController extends Controller
             );
 
             // Record initiation before releasing the stream to the client.
-            DB::transaction(function () use ($auditLogger, $export, $request): void {
+            DB::transaction(function () use ($auditLogger, $export, $actor): void {
                 $auditLogger->record(
                     event: 'reports.export.downloaded',
                     auditable: $export,
@@ -193,7 +198,7 @@ class ReportExportRequestController extends Controller
                         'report_type' => $export->report_type,
                         'format' => $export->format,
                     ],
-                    actor: $request->user()
+                    actor: $actor
                 );
             });
 

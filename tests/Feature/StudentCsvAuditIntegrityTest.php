@@ -3,9 +3,12 @@
 use App\Models\AuditLog;
 use App\Models\Student;
 use App\Models\User;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\Support\AcademicAuditActorProbe;
 
 beforeEach(function (): void {
     $this->actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
@@ -238,3 +241,25 @@ it('records a single minimal CSV request before streaming and never changes stud
         ->and(csvIntegritySnapshot()['students'])->toBe($before['students']);
 })->with(['export', 'template'])
     ->with([User::ROLE_ADMIN, User::ROLE_STAFF]);
+
+it('keeps CSV audit attribution bound to the authorized actor when the guard changes inside the transaction', function (string $operation, string $state): void {
+    $probe = new AcademicAuditActorProbe($this->actor, $state);
+    Event::listen(TransactionBeginning::class, static function () use ($probe): void {
+        $probe->changeGuard();
+    });
+
+    if ($operation === 'import') {
+        $this->post(route('students.import.store'), ['file' => csvIntegrityUpload()])
+            ->assertRedirect(route('students.import.create'));
+    } else {
+        $this->get(route($operation === 'template' ? 'students.import.template' : 'students.export'))->assertOk();
+    }
+
+    $event = match ($operation) {
+        'import' => 'student.csv_import_processed',
+        'export' => 'student.csv_export_requested',
+        'template' => 'student.csv_template_download_requested',
+    };
+
+    $probe->assertEntries([[$event, null]]);
+})->with(['import', 'export', 'template'])->with(['replaced', 'cleared']);

@@ -74,14 +74,13 @@ class AuditLogger
         string $failureMessage = 'Audit entry was not saved.'
     ): AuditLog {
         $actorId = $actor === null ? null : $this->verifiedActorId($actor);
-        $properties = $this->restrictEventProperties($event, $properties);
 
         $entry = new AuditLog([
             'user_id' => $actorId,
             'event' => $event,
             'auditable_type' => $auditable?->getMorphClass(),
             'auditable_id' => $auditable?->getKey(),
-            'properties' => $this->sanitizeProperties($properties),
+            'properties' => $this->minimizeProperties($event, $properties),
             'ip_address' => null,
             'user_agent' => null,
             'created_at' => now(),
@@ -223,6 +222,15 @@ class AuditLogger
             static fn () => Log::warning($message),
             report: false
         );
+    }
+
+    /**
+     * Apply the same privacy boundary to new and historical audit properties.
+     * Historical records are never rewritten by this projection.
+     */
+    public function minimizeProperties(string $event, array $properties): array
+    {
+        return $this->sanitizeProperties($this->restrictEventProperties($event, $properties));
     }
 
     /**

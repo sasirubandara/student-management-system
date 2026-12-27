@@ -36,6 +36,8 @@ class StudentCsvController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Student::class);
 
+        $actor = $request->user();
+
         $validated = $request->validate([
             'file' => [
                 'required',
@@ -45,8 +47,6 @@ class StudentCsvController extends Controller
                 'max:'.config('student_csv.max_file_size_kib'),
             ],
         ]);
-
-        $actor = $request->user();
 
         // Commit accepted rows and their summary together. Invalid rows remain reportable.
         $result = DB::transaction(function () use ($importer, $validated, $auditLogger, $actor): array {
@@ -93,6 +93,8 @@ class StudentCsvController extends Controller
     ): StreamedResponse {
         Gate::authorize('viewAny', Student::class);
 
+        $actor = $request->user();
+
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
         ]);
@@ -113,14 +115,14 @@ class StudentCsvController extends Controller
             ->orderBy('id');
 
         // Finish request auditing before streaming any student data.
-        DB::transaction(function () use ($students, $search, $auditLogger, $request): void {
+        DB::transaction(function () use ($students, $search, $auditLogger, $actor): void {
             $auditLogger->record(
                 'student.csv_export_requested',
                 properties: [
                     'records_count' => (clone $students)->count(),
                     'search_filter_applied' => $search !== '',
                 ],
-                actor: $request->user()
+                actor: $actor
             );
         });
 
@@ -187,10 +189,12 @@ class StudentCsvController extends Controller
     ): StreamedResponse {
         Gate::authorize('create', Student::class);
 
-        DB::transaction(function () use ($auditLogger): void {
+        $actor = auth()->user();
+
+        DB::transaction(function () use ($auditLogger, $actor): void {
             $auditLogger->record(
                 'student.csv_template_download_requested',
-                actor: auth()->user()
+                actor: $actor
             );
         });
 

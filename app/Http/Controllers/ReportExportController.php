@@ -8,6 +8,7 @@ use App\Exports\StudentAcademicReportExport;
 use App\Models\AttendanceSession;
 use App\Models\Examination;
 use App\Models\Student;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Reports\AttendanceReportService;
 use App\Services\Reports\ExaminationReportService;
@@ -38,6 +39,8 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
+        $actor = auth()->user();
+
         $data = array_merge(
             $reports->forExport($student),
             $this->presentationData($presentation)
@@ -56,6 +59,7 @@ class ReportExportController extends Controller
             format: 'pdf',
             reportType: 'student_academic',
             auditLogger: $auditLogger,
+            actor: $actor,
             student: $student
         );
     }
@@ -71,6 +75,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -113,6 +119,7 @@ class ReportExportController extends Controller
             format: 'pdf',
             reportType: 'attendance',
             auditLogger: $auditLogger,
+            actor: $actor,
             filters: $filters
         );
     }
@@ -128,6 +135,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -170,6 +179,7 @@ class ReportExportController extends Controller
             format: 'pdf',
             reportType: 'examinations',
             auditLogger: $auditLogger,
+            actor: $actor,
             filters: $filters
         );
     }
@@ -189,6 +199,8 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
+        $actor = auth()->user();
+
         $data = array_merge(
             $reports->forExport($student),
             $this->presentationData($presentation)
@@ -204,6 +216,7 @@ class ReportExportController extends Controller
             format: 'xlsx',
             reportType: 'student_academic',
             auditLogger: $auditLogger,
+            actor: $actor,
             student: $student
         );
     }
@@ -219,6 +232,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -260,6 +275,7 @@ class ReportExportController extends Controller
             format: 'xlsx',
             reportType: 'attendance',
             auditLogger: $auditLogger,
+            actor: $actor,
             filters: $filters
         );
     }
@@ -275,6 +291,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -316,6 +334,7 @@ class ReportExportController extends Controller
             format: 'xlsx',
             reportType: 'examinations',
             auditLogger: $auditLogger,
+            actor: $actor,
             filters: $filters
         );
     }
@@ -325,6 +344,7 @@ class ReportExportController extends Controller
         string $format,
         string $reportType,
         AuditLogger $auditLogger,
+        User $actor,
         ?Student $student = null,
         array $filters = []
     ): Response {
@@ -355,12 +375,12 @@ class ReportExportController extends Controller
         ]);
 
         // Keep rendering outside the transaction and release the response only after auditing.
-        DB::transaction(function () use ($auditLogger, $event, $student, $properties): void {
+        DB::transaction(function () use ($auditLogger, $event, $student, $properties, $actor): void {
             $auditLogger->record(
                 event: $event,
                 auditable: $student,
                 properties: $properties,
-                actor: auth()->user()
+                actor: $actor
             );
         });
 

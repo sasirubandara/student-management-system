@@ -51,7 +51,7 @@ class AcademicAuditActorProbe
         });
     }
 
-    private function changeGuard(): void
+    public function changeGuard(): void
     {
         if ($this->guardTransition !== null) {
             return;
@@ -70,7 +70,7 @@ class AcademicAuditActorProbe
     }
 
     /**
-     * @param  array<int, array{0: string, 1: Model}>  $expected
+     * @param  array<int, array{0: string, 1: Model|null}>  $expected
      */
     public function assertEntries(array $expected): void
     {
@@ -87,8 +87,8 @@ class AcademicAuditActorProbe
 
         foreach ($expected as [$event, $target]) {
             $entry = $entries->where('event', $event)
-                ->where('auditable_type', $target->getMorphClass())
-                ->where('auditable_id', $target->getKey())
+                ->where('auditable_type', $target?->getMorphClass())
+                ->where('auditable_id', $target?->getKey())
                 ->sole();
 
             expect($entry->user_id)->toBe($this->actor->id);

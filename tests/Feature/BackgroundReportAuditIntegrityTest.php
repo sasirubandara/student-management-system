@@ -6,10 +6,13 @@ use App\Models\ReportExportRequest;
 use App\Models\User;
 use App\Services\Reports\ReportExportFileGenerator;
 use App\Services\Reports\ReportExportPath;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\Support\AcademicAuditActorProbe;
 
 beforeEach(function (): void {
     config(['app.debug' => false]);
@@ -338,3 +341,15 @@ it('streams only the owned private file with a single minimal download audit', f
         ->and(AuditLog::query()->count())->toBe(count($before['audit_logs']) + 1)
         ->and(backgroundAuditSnapshot()['files'])->toBe($before['files']);
 })->with(['pdf', 'xlsx']);
+
+it('attributes a download to the authorized downloader despite an ambient guard change', function (string $state): void {
+    $export = backgroundAuditCompleted($this->owner, 'pdf');
+    $this->actingAs($this->owner);
+    $probe = new AcademicAuditActorProbe($this->owner, $state);
+    Event::listen(TransactionBeginning::class, static function () use ($probe): void {
+        $probe->changeGuard();
+    });
+
+    $this->get(route('reports.exports.download', $export->uuid))->assertOk();
+    $probe->assertEntries([['reports.export.downloaded', $export]]);
+})->with(['replaced', 'cleared']);

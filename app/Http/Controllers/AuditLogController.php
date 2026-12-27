@@ -4,11 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
-use Illuminate\View\View;
 
 class AuditLogController extends Controller
 {
@@ -23,12 +24,17 @@ class AuditLogController extends Controller
         'academic_class' => 'Academic Classes and Assignments',
         'subject' => 'Subjects',
         'teaching_assignment' => 'Teaching Assignments',
+        'academic_year' => 'Academic Years',
+        'academic_term' => 'Academic Terms',
+        'timetable' => 'Timetable',
+        'reports' => 'Reports and Exports',
+        'application_settings' => 'Application Settings',
     ];
 
     /**
      * Display audit logs with search and filters.
      */
-    public function index(Request $request): View
+    public function index(Request $request): Response
     {
         Gate::authorize('viewAny', AuditLog::class);
 
@@ -47,6 +53,7 @@ class AuditLogController extends Controller
 
             'module' => [
                 'nullable',
+                'string',
                 Rule::in(array_keys(self::MODULES)),
             ],
 
@@ -76,19 +83,19 @@ class AuditLogController extends Controller
             ->when($search !== '', function (
                 Builder $query
             ) use ($search): void {
-                $term = "%{$search}%";
+                $term = '%'.$this->escapeLike($search).'%';
 
                 $query->where(function (Builder $query) use (
                     $term
                 ): void {
-                    $query->where('event', 'like', $term)
-                        ->orWhere('auditable_type', 'like', $term)
-                        ->orWhere('auditable_id', 'like', $term)
+                    $query->whereRaw("event LIKE ? ESCAPE '!'", [$term])
+                        ->orWhereRaw("auditable_type LIKE ? ESCAPE '!'", [$term])
+                        ->orWhereRaw("auditable_id LIKE ? ESCAPE '!'", [$term])
                         ->orWhereHas('user', function (
                             Builder $userQuery
                         ) use ($term): void {
-                            $userQuery->where('name', 'like', $term)
-                                ->orWhere('email', 'like', $term);
+                            $userQuery->whereRaw("name LIKE ? ESCAPE '!'", [$term])
+                                ->orWhereRaw("email LIKE ? ESCAPE '!'", [$term]);
                         });
                 });
             })
@@ -103,11 +110,9 @@ class AuditLogController extends Controller
             ->when(
                 ! empty($validated['module']),
                 function (Builder $query) use ($validated): void {
-                    $query->where(
-                        'event',
-                        'like',
-                        $validated['module'].'.%'
-                    );
+                    $query->whereRaw("event LIKE ? ESCAPE '!'", [
+                        $this->escapeLike($validated['module']).'.%',
+                    ]);
                 }
             )
 
@@ -144,7 +149,7 @@ class AuditLogController extends Controller
             ->latest('created_at')
             ->latest('id')
             ->paginate(20)
-            ->withQueryString();
+            ->appends($validated);
 
         // Get available event names for the filter.
         $events = AuditLog::query()
@@ -166,24 +171,36 @@ class AuditLogController extends Controller
 
         $modules = self::MODULES;
 
-        return view('audit-logs.index', compact(
+        return response()->view('audit-logs.index', compact(
             'auditLogs',
             'events',
             'users',
             'modules',
             'validated'
-        ));
+        ), 200, ['Cache-Control' => 'private, no-store']);
     }
 
     /**
      * Display an individual audit record.
      */
-    public function show(AuditLog $auditLog): View
+    public function show(AuditLog $auditLog, AuditLogger $auditLogger): Response
     {
         Gate::authorize('view', $auditLog);
 
         $auditLog->load('user');
 
-        return view('audit-logs.show', compact('auditLog'));
+        $properties = $auditLogger->minimizeProperties(
+            $auditLog->event,
+            is_array($auditLog->properties) ? $auditLog->properties : []
+        );
+
+        return response()->view('audit-logs.show', compact('auditLog', 'properties'), 200, [
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    private function escapeLike(string $value): string
+    {
+        return strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_']);
     }
 }

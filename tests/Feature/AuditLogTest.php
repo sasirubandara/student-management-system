@@ -309,3 +309,75 @@ it('preserves audit records when the acting user is deleted', function (): void 
 
     expect($auditLog->fresh()->user)->toBeNull();
 });
+
+it('shows minimized historical activity details without rewriting stored history', function (): void {
+    $admin = createAuditFeatureTestUser(User::ROLE_ADMIN);
+    $entry = AuditLog::create([
+        'user_id' => $admin->id,
+        'event' => 'student.updated',
+        'properties' => [
+            'changed_fields' => ['first_name', 'email'],
+            'changes' => ['email' => ['old' => 'private-old@example.test', 'new' => 'private-new@example.test']],
+            'password' => 'private-credential-marker',
+        ],
+        'ip_address' => '192.0.2.124',
+        'user_agent' => 'private-device-marker',
+        'created_at' => now(),
+    ]);
+    $original = $entry->getRawOriginal();
+
+    $response = $this->actingAs($admin)->get(route('audit-logs.show', $entry));
+    $response->assertOk()
+        ->assertSee('student.updated')
+        ->assertSee('first_name')
+        ->assertSee('email')
+        ->assertDontSee('private-old@example.test')
+        ->assertDontSee('private-new@example.test')
+        ->assertDontSee('private-credential-marker')
+        ->assertDontSee('192.0.2.124')
+        ->assertDontSee('private-device-marker');
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue()
+        ->and($response->headers->hasCacheControlDirective('private'))->toBeTrue()
+        ->and($entry->fresh()->getRawOriginal())->toBe($original);
+});
+
+it('supports exact module prefixes including newly audited modules', function (string $module): void {
+    $admin = createAuditFeatureTestUser(User::ROLE_ADMIN);
+    $logger = app(AuditLogger::class);
+    $target = $logger->record($module.'.updated', actor: $admin);
+    $logger->record(str_replace('_', 'x', $module).'x.updated', actor: $admin);
+    $logger->record('unrelated.updated', actor: $admin);
+    if (str_contains($module, '_')) {
+        $logger->record(str_replace('_', 'x', $module).'.updated', actor: $admin);
+    }
+
+    $response = $this->actingAs($admin)->get(route('audit-logs.index', ['module' => $module]));
+    $response->assertOk()->assertViewHas('auditLogs', fn ($logs) => $logs->total() === 1
+        && $logs->getCollection()->pluck('id')->all() === [$target->id]);
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
+})->with(['academic_year', 'academic_term', 'timetable', 'reports', 'application_settings']);
+
+it('treats search wildcards as literal characters and does not search sensitive properties', function (): void {
+    $admin = createAuditFeatureTestUser(User::ROLE_ADMIN);
+    $logger = app(AuditLogger::class);
+    $target = $logger->record('test.literal_100%', actor: $admin);
+    $logger->record('test.literalX100Y', properties: ['note' => 'private-search-marker'], actor: $admin);
+
+    $this->actingAs($admin)->get(route('audit-logs.index', ['search' => 'literal_100%']))
+        ->assertOk()->assertViewHas('auditLogs', fn ($logs) => $logs->total() === 1
+            && $logs->getCollection()->pluck('id')->all() === [$target->id]);
+    $this->get(route('audit-logs.index', ['search' => 'private-search-marker']))
+        ->assertOk()->assertViewHas('auditLogs', fn ($logs) => $logs->total() === 0);
+});
+
+it('rejects malformed audit filters before querying history', function (array $filters, string $field): void {
+    $admin = createAuditFeatureTestUser(User::ROLE_ADMIN);
+
+    $this->actingAs($admin)->getJson(route('audit-logs.index', $filters))
+        ->assertUnprocessable()->assertJsonValidationErrors($field);
+})->with([
+    'array module' => [['module' => ['auth']], 'module'],
+    'unknown module' => [['module' => 'missing'], 'module'],
+    'array search' => [['search' => ['auth']], 'search'],
+    'reversed dates' => [['date_from' => '2026-12-02', 'date_to' => '2026-12-01'], 'date_to'],
+]);

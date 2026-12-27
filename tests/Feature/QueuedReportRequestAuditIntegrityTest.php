@@ -9,6 +9,7 @@ use App\Services\Reports\ReportExportRequestCreator;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Tests\Support\AcademicAuditActorProbe;
 
 beforeEach(function (): void {
     // Use the test database so a queue fake cannot hide early dispatch.
@@ -245,3 +246,15 @@ it('rejects invalid or unauthorized export requests before persistence', functio
     expect($attempted)->toBeFalse()
         ->and(queuedReportAuditSnapshot())->toBe($before);
 })->with(['archived', 'format', 'filters']);
+
+it('attributes a queued export to the same requester even if the guard changes during persistence', function (string $state): void {
+    $probe = new AcademicAuditActorProbe($this->actor, $state);
+    $probe->watch(ReportExportRequest::class, 'created');
+
+    $response = $this->postJson(route('reports.exports.store'), queuedReportAuditInput('student', 'pdf', $this->student));
+    $response->assertCreated();
+
+    $export = ReportExportRequest::query()->where('uuid', $response->json('data.uuid'))->sole();
+    expect($export->requested_by)->toBe($this->actor->id);
+    $probe->assertEntries([['reports.export.requested', $export]]);
+})->with(['replaced', 'cleared']);

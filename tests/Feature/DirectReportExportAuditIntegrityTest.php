@@ -7,6 +7,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Maatwebsite\Excel\Facades\Excel;
+use Tests\Support\AcademicAuditActorProbe;
 
 beforeEach(function (): void {
     config(['app.debug' => false]);
@@ -213,3 +214,31 @@ it('rejects unauthorized archived reports and invalid filters before rendering o
     expect($attempted)->toBeFalse()
         ->and(directExportAuditHistory())->toBe($before);
 })->with('direct academic export routes');
+
+it('keeps direct report audit attribution bound to the authorized actor during rendering', function (
+    string $report,
+    string $format,
+    string $state
+): void {
+    $probe = new AcademicAuditActorProbe($this->actor, $state);
+    $render = function () use ($probe, $format): string {
+        $probe->changeGuard();
+
+        return $format === 'pdf' ? '%PDF-1.4 audit fixture' : "PK\x03\x04 audit fixture";
+    };
+
+    if ($format === 'pdf') {
+        $pdf = Mockery::mock(Barryvdh\DomPDF\PDF::class);
+        $pdf->shouldReceive('setPaper')->once()->andReturnSelf();
+        $pdf->shouldReceive('output')->once()->andReturnUsing($render);
+        Pdf::shouldReceive('loadView')->once()->andReturn($pdf);
+    } else {
+        Excel::shouldReceive('raw')->once()->andReturnUsing($render);
+    }
+
+    $this->get(directAcademicExportUrl($report, $format, $this->student))->assertOk();
+
+    $probe->assertEntries([
+        ["reports.{$report}.exported", $report === 'student' ? $this->student : null],
+    ]);
+})->with('direct academic export routes')->with(['replaced', 'cleared']);
