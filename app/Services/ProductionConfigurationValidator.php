@@ -7,7 +7,10 @@ use Illuminate\Encryption\Encrypter;
 
 class ProductionConfigurationValidator
 {
-    public function __construct(private readonly Repository $config) {}
+    public function __construct(
+        private readonly Repository $config,
+        private readonly TransportTrustConfiguration $transport,
+    ) {}
 
     public function isProduction(): bool
     {
@@ -44,8 +47,16 @@ class ProductionConfigurationValidator
             }
         }
 
-        if (! $this->validApplicationUrl($this->config->get('app.url'))) {
+        if ($this->transport->canonicalHost() === null) {
             $violations['APP_URL'] = 'Configure an absolute HTTPS application URL without credentials, a query or a fragment.';
+        }
+
+        if ($this->transport->trustedProxies() === null) {
+            $violations['SECURITY_TRUSTED_PROXIES'] = 'Configure only explicit IP addresses and non-blanket CIDR ranges.';
+        }
+
+        if ($this->transport->trustedHosts() === null) {
+            $violations['SECURITY_TRUSTED_HOSTS'] = 'Configure only literal hostname aliases.';
         }
 
         return $violations;
@@ -92,27 +103,5 @@ class ProductionConfigurationValidator
         }
 
         return true;
-    }
-
-    private function validApplicationUrl(mixed $url): bool
-    {
-        if (
-            ! is_string($url)
-            || preg_match('/[\x00-\x20\x7f]/', $url) !== 0
-            || str_contains($url, '\\')
-            || filter_var($url, FILTER_VALIDATE_URL) === false
-        ) {
-            return false;
-        }
-
-        $parts = parse_url($url);
-
-        return is_array($parts)
-            && strtolower($parts['scheme'] ?? '') === 'https'
-            && ! empty($parts['host'])
-            && ! array_key_exists('user', $parts)
-            && ! array_key_exists('pass', $parts)
-            && ! array_key_exists('query', $parts)
-            && ! array_key_exists('fragment', $parts);
     }
 }

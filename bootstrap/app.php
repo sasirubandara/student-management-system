@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ConfigureTransportTrust;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
 use App\Http\Middleware\EnsureUserHasSupportedRole;
@@ -8,6 +9,7 @@ use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\Http\Middleware\CheckAbilities;
 use Symfony\Component\HttpFoundation\Response;
@@ -20,6 +22,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->remove(TrustProxies::class);
+        $middleware->prepend(ConfigureTransportTrust::class);
         $middleware->append(SecurityHeaders::class);
 
         $middleware->alias([

@@ -1,6 +1,21 @@
 <?php
 
+// Resolve the environment values before configuration caching. Preserve malformed
+// entries for the preflight and request-time validation instead of silently dropping them.
+$allowlist = static function (mixed $value): mixed {
+    if (! is_string($value)) {
+        return $value;
+    }
+
+    return trim($value) === '' ? [] : array_map(trim(...), explode(',', $value));
+};
+
 return [
+
+    'transport' => [
+        'trusted_proxies' => $allowlist(env('SECURITY_TRUSTED_PROXIES', '')),
+        'trusted_hosts' => $allowlist(env('SECURITY_TRUSTED_HOSTS', '')),
+    ],
 
     /*
     |--------------------------------------------------------------------------
