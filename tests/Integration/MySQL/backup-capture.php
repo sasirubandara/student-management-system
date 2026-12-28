@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\BackupCaptureException;
+use App\Services\BackupConfiguration;
 use App\Services\BackupMysqlCapture;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -62,7 +63,7 @@ try {
     DB::table('backup_fixture_parents')->insert(['id' => 1, 'label' => 'synthetic-mysql-backup-marker']);
     DB::table('backup_fixture_children')->insert(['id' => 1, 'parent_id' => 1, 'payload' => hex2bin('0011ff')]);
 
-    verifyBackupFixture(app(\App\Services\BackupConfiguration::class)->violations() === [], 'Fixture backup configuration preflight passed.');
+    verifyBackupFixture(app(BackupConfiguration::class)->violations() === [], 'Fixture backup configuration preflight passed.');
     echo 'Fixture schema and committed synthetic data prepared.'.PHP_EOL;
     $observed = null;
     $contents = app(BackupMysqlCapture::class)->withSnapshot(function (string $path) use ($root, &$observed): string {
@@ -70,6 +71,8 @@ try {
         verifyBackupFixture(str_starts_with($path, $root.'/'), 'Capture uses the isolated private root.');
         verifyBackupFixture((fileperms($path) & 0777) === 0600, 'Temporary dump is owner-only.');
         verifyBackupFixture((fileperms(dirname($path)) & 0777) === 0700, 'Temporary directory is owner-only.');
+
+        verifyBackupFixture(scandir(dirname($path)) === ['.', '..', 'snapshot.sql'], 'Credential configuration is removed before consumer invocation.');
 
         return file_get_contents($path);
     });
@@ -80,6 +83,40 @@ try {
     verifyBackupFixture(preg_match('/^\s*(?:CREATE DATABASE|USE\s|DROP TABLE)/mi', $contents) === 0, 'Dump does not select, create or drop a database or existing table.');
     verifyBackupFixture(! is_file($observed) && scandir($root) === ['.', '..'], 'Managed temporary dump removed.');
     verifyBackupFixture(DB::table('backup_fixture_children')->count() === 1, 'Source data remains unchanged.');
+
+    $called = false;
+
+    try {
+        app(BackupMysqlCapture::class)->withSnapshot(function (string $path) use (&$called): void {
+            $called = true;
+
+            throw new RuntimeException('Confidential fixture consumer diagnostic: '.$path);
+        });
+
+        throw new RuntimeException('Consumer failure was accepted.');
+    } catch (BackupCaptureException $exception) {
+        verifyBackupFixture($called && ! str_contains($exception->getMessage(), 'Confidential fixture')
+            && $exception->getPrevious() === null && scandir($root) === ['.', '..'], 'Consumer failure is isolated and temporary files are removed.');
+    }
+
+    config(['database.connections.mysql.database' => 'unexpected_fixture']);
+
+    try {
+        $called = false;
+
+        try {
+            app(BackupMysqlCapture::class)->withSnapshot(function () use (&$called): void {
+                $called = true;
+            });
+
+            throw new RuntimeException('Unexpected source identity was accepted.');
+        } catch (BackupCaptureException $exception) {
+            verifyBackupFixture(! $called && $exception->getPrevious() === null
+                && scandir($root) === ['.', '..'], 'Unexpected source identity rejected before staging.');
+        }
+    } finally {
+        config(['database.connections.mysql.database' => 'backup_integration_ci']);
+    }
 
     DB::statement('CREATE TABLE backup_fixture_nontransactional (id INT PRIMARY KEY) ENGINE=MyISAM');
 
