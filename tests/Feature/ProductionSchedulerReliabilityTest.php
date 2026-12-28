@@ -27,6 +27,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionQueueFixture;
+use Tests\Support\ProductionStorageFixture;
 
 function productionMaintenanceEvent(string $command): Event
 {
@@ -433,7 +434,7 @@ it('fails closed on unsafe production redispatch settings without starting repor
 
 it('returns confidential failure diagnostics when the recovery database scan fails', function (string $command, bool $execute): void {
     configureIsolatedSchedulerCache();
-    config(['app.env' => 'production', ...ProductionQueueFixture::configuration()]);
+    config(['app.env' => 'production', ...ProductionQueueFixture::configuration(), ...ProductionStorageFixture::configuration()]);
     // Simulate a verified database profile while exercising the isolated SQLite scan.
     test()->mock(ProductionDatabaseConfiguration::class, fn ($mock) => $mock->shouldReceive('violations')->andReturn([]));
     Queue::fake();
