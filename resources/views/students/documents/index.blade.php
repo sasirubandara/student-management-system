@@ -245,7 +245,7 @@
                                                     ]
                                                 ) }}"
                                                 method="POST"
-                                                onsubmit="return confirm('Are you sure you want to delete this document?');"
+                                                data-confirm="Are you sure you want to delete this document?"
                                             >
                                                 @csrf
                                                 @method('DELETE')

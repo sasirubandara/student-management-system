@@ -237,7 +237,7 @@
                                                     [$academicClass, $subject]
                                                 ) }}"
                                                 method="POST"
-                                                onsubmit="return confirm('Are you sure you want to remove this subject from the class?');"
+                                                data-confirm="Are you sure you want to remove this subject from the class?"
                                             >
 
                                                 @csrf
@@ -367,7 +367,7 @@
                 <form
                     action="{{ route('academic-classes.destroy', $academicClass) }}"
                     method="POST"
-                    onsubmit="return confirm('Are you sure you want to delete this academic class?');"
+                    data-confirm="Are you sure you want to delete this academic class?"
                 >
 
                     @csrf

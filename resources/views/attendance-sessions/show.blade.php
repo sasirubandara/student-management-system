@@ -39,7 +39,7 @@
                         <form
                             action="{{ route('attendance-sessions.destroy', $attendanceSession) }}"
                             method="POST"
-                            onsubmit="return confirm('Are you sure you want to remove this attendance session?');"
+                            data-confirm="Are you sure you want to remove this attendance session?"
                         >
                             @csrf
                             @method('DELETE')
@@ -348,9 +348,9 @@
                                                     @can('delete', $existingAttendance)
 
                                                         <button
-                                                            type="button"
+                                                            type="submit"
                                                             class="students-table__view"
-                                                            onclick="document.getElementById('delete-attendance-{{ $existingAttendance->id }}').submit();"
+                                                            form="delete-attendance-{{ $existingAttendance->id }}"
                                                         >
                                                             Remove Record
                                                         </button>
@@ -454,7 +454,7 @@
                                                 id="delete-attendance-{{ $attendance->id }}"
                                                 action="{{ route('student-attendances.destroy', $attendance) }}"
                                                 method="POST"
-                                                onsubmit="return confirm('Remove this attendance record?');"
+                                                data-confirm="Remove this attendance record?"
                                             >
                                                 @csrf
                                                 @method('DELETE')
@@ -496,7 +496,7 @@
                     id="delete-attendance-{{ $existingAttendance->id }}"
                     action="{{ route('student-attendances.destroy', $existingAttendance) }}"
                     method="POST"
-                    onsubmit="return confirm('Remove this attendance record?');"
+                    data-confirm="Remove this attendance record?"
                     hidden
                 >
                     @csrf

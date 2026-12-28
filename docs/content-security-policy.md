@@ -1,40 +1,48 @@
-# Controlled Content Security Policy — architecture assessment
+# Controlled Content Security Policy
 
-Issue #85 builds on the report-only CSP protection introduced earlier and the verified post-merge recovery checkpoint. No enforcement header or production environment change is introduced by this assessment.
+Issue #85 introduces an opt-in, fixed enforcement policy for browser HTML; deployment activation is not part of this change. The baseline after PR #84 was 4,586 tests and 26,168 assertions.
 
-## Verified baseline
+## Resource inventory and migration
 
-- Main commit: `9993cfdbcc6c51be5faeb179b84c493118f63da6` (squash merge of PR #84).
-- [Laravel CI #266](https://github.com/sasirubandara/student-management-system/actions/runs/52308458578): 4,586 tests, 26,168 assertions, no failures, 81.29 seconds.
-- Existing response policy: `config/security.php` resolves optional `SECURITY_CSP_REPORT_ONLY`, and `SecurityHeaders::applyReportOnlyCsp` sets the report-only header if configured. `SecurityHeadersTest` asserts no enforcement header by default. Existing HSTS, transport trust, private caching, exception and download protections remain independent.
+All committed Blade templates were examined, and a regression test checks interactive templates for inline script/style blocks and event/style attributes. Three isolated server PDF templates retain their embedded styles; exported binary bytes and attachment responses are outside HTML enforcement.
 
-## Initial source inventory
+| Resource | Treatment |
+| --- | --- |
+| Teaching assignment create/edit | Shared Vite subject filter; class-specific options and initial selections retained |
+| Destructive forms | External submit confirmation; native associated attendance delete button retains CSRF and server authorization |
+| Attendance, examination and student reports | External print listener |
+| Dashboard distribution charts | Validated numeric CSSOM widths; accessible legends remain available without JS |
+| Export Center | External polling module; same-origin URL validation, no redirect following, bounded duration/backoff and text-safe updates |
+| Welcome | Existing fallback stylesheet served from a same-origin static file; removed inline font directive, system font fallback remains available |
+| Vite CSS/JS | Same-origin production build; development HMR is not part of the enforcement profile |
+| Server-generated PDFs | No interactive HTML enforcement; existing independent PDF integration tests |
 
-This is a representative static assessment of committed source via repository search and directed file inspection, not an exhaustive audit of all rendered pages.
+## Configuration
 
-| Area | Observed dependency | Compatibility requirement |
-| --- | --- | --- |
-| Teaching assignment forms | Inline DOM-ready script in create/edit; filters subject options by selected class | Shared external module; preserve initial selection, hidden/disabled options and invalid/empty class states |
-| Attendance session detail | Inline button event handler submits an associated delete attendance form | Preserve explicit form target, CSRF and method spoofing plus existing server authorization; prefer native form association |
-| Academic reports | Inline print button handlers on attendance, examinations and student reports | External event listener; preserve printable content and user-triggered printing |
-| Export Center | Inline DOM-ready polling, backoff/expiry, status/description and download link updates | External Vite module; maintain bounded requests, same-origin validated endpoints, existing authorization and text-safe DOM updates |
-| Asset pipeline | `resources/js/app.js` is effectively empty; Vite entries include CSS and JS; Instrument Sans font integration | Verify production manifest, compiled CSS, actual served fonts and resource URLs; do not assume development HMR origin policy applies to production |
-| Welcome / PDF | Embedded style blocks in welcome fallback and PDF templates | Distinguish interactive browser documents from server PDF generation; inventory actual fallback, report and print behavior |
-| Security response handling | Header middleware also applies HSTS and sensitive cache rules; exception response paths participate | Preserve header/caching scope across public and private HTML, redirects, JSON, 4xx/5xx, streams and downloads |
+```dotenv
+SECURITY_CSP_ENFORCE_ENABLED=false
+# SECURITY_CSP_REPORT_ONLY="default-src 'self'; object-src 'none'; base-uri 'self'"
+```
 
-Existing documentation also notes selected inline styles. Automated source and rendered-page inventory must establish their full location and behavior before enabling a restrictive style policy.
+Enforcement requires the resolved boolean true. Report-only is independently optional; invalid types, non-printable ASCII and values exceeding 4096 bytes are omitted, and production preflight reports fixed labels. This legacy setting is an operator policy, not an untrusted request input. Do not add reporting destinations without a privacy review.
 
-## Design boundaries for implementation
+Fixed enforcement profile:
 
-1. Keep report-only compatibility and introduce only an explicitly opted-in controlled policy profile; default deployment behavior remains unchanged.
-2. Externalize interactive code and styles where possible. Avoid broad `unsafe-inline`, `unsafe-eval`, wildcard sources and untrusted policy/header injection. If a nonce is needed, generate it per response and verify isolation, caching and Vite compatibility. A nonce is not a remedy for inline event attributes.
-3. Confirm actual compiled resources and origin requirements using a synthetic app and production asset build. Development HMR and real deployment origins require separately documented treatment.
-4. Apply enforcement only to deliberately verified compatible response types. Distinguish HTML from JSON, redirects, private downloads, streams and PDF rendering. Preserve established exception and cache rules.
-5. Test actual browser behavior under enforced and disabled modes: teaching form state, submit and print controls, export polling and expiry, login/navigation, asset/font loads, blocked inline execution, network restrictions and functional regressions. Keep browser diagnostics fixed/bounded; no private URLs, report bodies, credentials or actual student information.
-6. No remote CSP reporting collection or live enforcement is authorized by this milestone. Deployment owner must validate TLS, origins, browser compatibility and real frontend resources, then explicitly authorize activation or rollback.
+```
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; frame-src 'none'
+```
 
-Reference: [MDN script-src directive](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src) for nonce/hash and source-expression behavior. Exact policy decisions and browser support will be verified in the subsequent stages.
+No wildcard or blanket inline/eval exemptions. The policy is applied to non-redirect, non-stream, non-attachment HTML including confidential production error HTML; JSON and binary downloads retain the existing security header baseline. Same-origin hosting must not expose executable untrusted uploads; private documents must continue to be served under their established authorization and download rules.
 
-## Next RED stage
+## Verification
 
-Introduce focused tests for the configuration contract (disabled-by-default, explicit opt-in, supported profile, bounded validation, existing report-only compatibility and cached config safety). Do not activate enforcement before migrating frontend interactions and proving browser compatibility.
+The focused Pest suite exercises configuration, HTML and non-HTML boundaries, confidential errors and the Blade source inventory. Laravel CI includes a real Chromium browser check against a production-built asset bundle and a separate synthetic SQLite fixture, using configuration cached before serving. It tests login, navigation, filtering, confirmation cancellation, printing, polling requests and blocking injected inline code. The existing application and integration suites remain necessary. No student data or production endpoints are used.
+
+## Deployment activation and rollback
+
+1. Build and deploy all assets; remove the Vite hot file and confirm the same-origin manifest and CSS/JS resources, TLS and reverse proxy configuration.
+2. Use report-only evaluation in a disposable deployment environment; test each role and actual browser, institutional resource and report workflow. Do not collect private URLs or student details in reporting systems.
+3. Only after deployment-owner approval, set `SECURITY_CSP_ENFORCE_ENABLED=true`, run the production preflight, rebuild the config cache and restart relevant long-running processes. Confirm the resulting header on the actual hostname and application pages.
+4. If incompatible, set the flag to false, rebuild the config cache and restart processes. Keep the existing HSTS, private caching and other security policies unchanged.
+
+No production system was accessed or enabled during engineering verification. Live origin compatibility, external proxy-generated errors, browser/device coverage and deployment-specific policy changes require separate validation.

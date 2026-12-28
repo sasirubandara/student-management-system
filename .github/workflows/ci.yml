@@ -70,6 +70,38 @@ jobs:
       - name: Build frontend assets
         run: npm run build
 
+      - name: Verify enforced CSP in Chromium with isolated browser data
+        shell: bash
+        env:
+          APP_ENV: testing
+          APP_DEBUG: 'false'
+          APP_URL: http://127.0.0.1:8765
+          DB_CONNECTION: sqlite
+          SESSION_DRIVER: database
+          CACHE_STORE: array
+          QUEUE_CONNECTION: sync
+          SECURITY_CSP_ENFORCE_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d)"
+          export DB_DATABASE="$fixture/browser.sqlite"
+          export APP_CONFIG_CACHE="$fixture/config.php"
+          touch "$DB_DATABASE"
+          php artisan config:cache
+          php artisan migrate --force --no-interaction
+          php tests/Integration/csp-browser-seed.php
+          php artisan serve --host=127.0.0.1 --port=8765 >"$fixture/server.log" 2>&1 &
+          server=$!
+          google-chrome --headless --no-sandbox --disable-dev-shm-usage \
+            --remote-debugging-port=9222 --user-data-dir="$fixture/chrome" about:blank >"$fixture/chrome.log" 2>&1 &
+          browser=$!
+          trap 'kill "$server" "$browser" 2>/dev/null || true; wait "$server" "$browser" 2>/dev/null || true; rm -rf "$fixture"' EXIT
+          for attempt in {1..50}; do
+            if curl -fsS http://127.0.0.1:8765/login >/dev/null; then break; fi
+            sleep 0.2
+          done
+          timeout 120s node tests/Integration/csp-browser.mjs
+
       - name: Verify production readiness with isolated configuration cache
         shell: bash
         env:

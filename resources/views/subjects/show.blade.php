@@ -111,7 +111,7 @@
                 <form
                     action="{{ route('subjects.destroy', $subject) }}"
                     method="POST"
-                    onsubmit="return confirm('Are you sure you want to delete this subject?');"
+                    data-confirm="Are you sure you want to delete this subject?"
                 >
                     @csrf
                     @method('DELETE')

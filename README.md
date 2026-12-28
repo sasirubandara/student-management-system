@@ -699,12 +699,12 @@ Administrators can:
 - Provide MIME-type sniffing protection, framing restrictions, referrer protection, and browser permission restrictions.
 - Support configurable HTTPS-only HTTP Strict Transport Security (HSTS).
 - Keep HSTS disabled by default to preserve local HTTP development compatibility.
-- Support optional report-only Content Security Policy configuration.
+- Support bounded report-only CSP and explicit opt-in fixed enforcement for browser HTML.
 - Apply the same security header baseline to Laravel-rendered exception responses.
 - Preserve existing response bodies, status codes, download behavior, and restrictive response-specific caching directives.
 - Maintain compatibility with existing Blade templates, frontend assets, academic reports, private documents, and REST API responses.
 
-Strict Content Security Policy enforcement is deferred until frontend resource compatibility has been fully evaluated. Infrastructure-generated responses and production HTTPS configuration require separate deployment verification.
+Controlled CSP enforcement is available with production-built same-origin assets, off by default. Infrastructure-generated responses, live HTTPS configuration and deployment-origin compatibility require separate verification.
 
 See [Application Security Documentation](docs/security.md) for architecture, configuration, regression testing, and deployment considerations.
 
@@ -1574,7 +1574,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
 - Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
-- Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility ([Issue #85](https://github.com/sasirubandara/student-management-system/issues/85); [CSP architecture assessment](docs/content-security-policy.md)).
+- Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
 - Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity.
 - Performance optimization.
@@ -1693,7 +1693,7 @@ student-management-system/
 - Review authorization rules when adding new functionality.
 - Test security-sensitive changes before merging them into `main`.
 
-The application includes centralized HTTP security headers, configurable HTTPS-only HSTS, and optional report-only Content Security Policy support. Security headers complement existing authentication, authorization, private storage, and request validation controls.
+The application includes centralized HTTP security headers, configurable HTTPS-only HSTS, and optional report-only or controlled enforcement Content Security Policy support. Security headers complement existing authentication, authorization, private storage, and request validation controls.
 
 Authentication and session security is strengthened through versioned authentication state, database-backed session revocation, persistent credential rotation, layered web login rate limiting, and centralized sensitive response cache protection. Production session cookie and HTTPS configuration require environment-specific verification.
 

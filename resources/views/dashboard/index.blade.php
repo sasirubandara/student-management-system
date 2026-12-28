@@ -190,7 +190,7 @@
                             @foreach ($attendanceBreakdown as $item)
                                 <div
                                     class="dashboard-analytics__segment dashboard-analytics__segment--{{ $item['class'] }}"
-                                    style="width: {{ number_format(($item['count'] / $attendanceTotal) * 100, 4, '.', '') }}%;">
+                                    data-chart-width="{{ number_format(($item['count'] / $attendanceTotal) * 100, 4, '.', '') }}">
                                 </div>
                             @endforeach
                         </div>
@@ -235,7 +235,7 @@
                             @foreach ($enrollmentBreakdown as $item)
                                 <div
                                     class="dashboard-analytics__segment dashboard-analytics__segment--{{ $item['class'] }}"
-                                    style="width: {{ number_format(($item['count'] / $enrollmentTotal) * 100, 4, '.', '') }}%;">
+                                    data-chart-width="{{ number_format(($item['count'] / $enrollmentTotal) * 100, 4, '.', '') }}">
                                 </div>
                             @endforeach
                         </div>
