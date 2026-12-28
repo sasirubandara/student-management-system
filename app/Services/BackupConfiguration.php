@@ -66,8 +66,10 @@ class BackupConfiguration
     private function validSource(): bool
     {
         $source = $this->config->get('backup.source_connection');
+        $environment = $this->config->get('app.env');
 
-        if (! in_array($source, ['mysql', 'sqlite'], true) || $source !== $this->config->get('database.default')) {
+        if (! in_array($environment, ['local', 'testing', 'production'], true)
+            || ! in_array($source, ['mysql', 'sqlite'], true) || $source !== $this->config->get('database.default')) {
             return false;
         }
 
@@ -75,7 +77,7 @@ class BackupConfiguration
             return (new ProductionDatabaseConfiguration($this->config))->violations() === [];
         }
 
-        if (! in_array($this->config->get('app.env'), ['local', 'testing'], true)) {
+        if (! in_array($environment, ['local', 'testing'], true)) {
             return false;
         }
 
@@ -84,6 +86,8 @@ class BackupConfiguration
         return is_array($connection)
             && ($connection['driver'] ?? null) === 'sqlite'
             && in_array($connection['url'] ?? null, [null, ''], true)
+            && ($connection['foreign_key_constraints'] ?? null) === true
+            && ($connection['prefix'] ?? '') === ''
             && ! array_key_exists('read', $connection)
             && ! array_key_exists('write', $connection)
             && $this->canonicalFile($connection['database'] ?? null);
@@ -103,7 +107,7 @@ class BackupConfiguration
             && @is_readable($path);
     }
 
-    private function canonicalPath(mixed $path): bool
+    private function absolutePath(mixed $path): bool
     {
         if (! is_string($path) || $path === '/' || strlen($path) > 4096
             || ! str_starts_with($path, '/') || str_contains($path, '\\')
@@ -111,7 +115,16 @@ class BackupConfiguration
             return false;
         }
 
-        clearstatcache(true, $path);
+        return array_intersect(explode('/', substr($path, 1)), ['', '.', '..']) === [];
+    }
+
+    private function canonicalPath(mixed $path): bool
+    {
+        if (! $this->absolutePath($path)) {
+            return false;
+        }
+
+        clearstatcache(true);
 
         return @realpath($path) === $path;
     }
@@ -144,20 +157,47 @@ class BackupConfiguration
         }
 
         foreach ($excluded as $path) {
-            if (! is_string($path) || $path === '' || ! str_starts_with($path, '/')) {
-                return false;
-            }
+            $resolved = $this->resolveExcludedPath($path);
 
-            $resolved = @realpath($path);
-
-            // Built-in roots may not exist yet. Use the configured literal as
-            // an additional containment boundary rather than creating it.
-            if ($this->overlaps($root, $path) || (is_string($resolved) && $this->overlaps($root, $resolved))) {
+            if ($resolved === null || $this->overlaps($root, $path) || $this->overlaps($root, $resolved)) {
                 return false;
             }
         }
 
         return $this->safeAncestors($root, posix_geteuid());
+    }
+
+    /**
+     * Resolve existing ancestors of a possibly absent source directory.
+     * Do not allow a missing child under an aliased parent to evade containment.
+     */
+    private function resolveExcludedPath(mixed $path): ?string
+    {
+        if (! $this->absolutePath($path)) {
+            return null;
+        }
+
+        $current = $path;
+        $suffix = [];
+
+        while (($resolved = @realpath($current)) === false) {
+            if (@lstat($current) !== false || $current === '/') {
+                return null;
+            }
+
+            array_unshift($suffix, basename($current));
+            $current = dirname($current);
+        }
+
+        if ($suffix === []) {
+            return $resolved;
+        }
+
+        if (! @is_dir($resolved)) {
+            return null;
+        }
+
+        return rtrim($resolved, '/').'/'.implode('/', $suffix);
     }
 
     private function overlaps(string $first, string $second): bool

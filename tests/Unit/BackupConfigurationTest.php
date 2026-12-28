@@ -73,7 +73,7 @@ it('rejects malformed enable switches rather than treating them as truthy or dis
 
     expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_ENABLED')
         ->and(Artisan::call('backup:check'))->toBe(1);
-})->with(['false', 'true', 'private-enable-marker', 0, 1, null, []]);
+})->with(['false', 'true', 'private-enable-marker', 0, 1, null, [[]]]);
 
 it('rejects scheduling until explicit guarded scheduling is implemented even if backup is disabled', function (mixed $value): void {
     config(['backup.enabled' => false, 'backup.schedule_enabled' => $value]);
@@ -86,7 +86,7 @@ it('rejects malformed or unsupported source connection selection', function (mix
     config(['backup.source_connection' => $value]);
 
     expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_SOURCE_CONNECTION');
-})->with([null, '', 'pgsql', 'sqlite-private-marker', [], 'mysql']);
+})->with([null, '', 'pgsql', 'sqlite-private-marker', [[]], 'mysql']);
 
 it('rejects SQLite in production and rejects memory or ambiguous SQLite file identities', function (string $shape): void {
     match ($shape) {
@@ -162,7 +162,7 @@ it('requires a canonical dedicated 32 byte encryption key', function (mixed $key
     config(['backup.encryption_key' => $key]);
 
     expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_ENCRYPTION_KEY');
-})->with([null, '', 'private-key-marker', 'base64:invalid', 'base64:'.base64_encode(str_repeat('b', 31)), 'base64:'.base64_encode(str_repeat('a', 32)), 'base64:'.base64_encode(str_repeat('b', 32))."\n", []]);
+})->with([null, '', 'private-key-marker', 'base64:invalid', 'base64:'.base64_encode(str_repeat('b', 31)), 'base64:'.base64_encode(str_repeat('a', 32)), 'base64:'.base64_encode(str_repeat('b', 32))."\n", [[]]]);
 
 it('rejects malformed and out of range execution bounds', function (string $setting, string $label, mixed $value): void {
     config(['backup.'.$setting => $value]);
@@ -195,3 +195,62 @@ it('accepts canonical decimal settings while reporting all invalid settings with
         ->and(Artisan::output())->toContain('BACKUP_ROOT', 'BACKUP_ENCRYPTION_KEY', 'BACKUP_TIMEOUT_SECONDS', 'BACKUP_MAX_BYTES')
         ->not->toContain('private-root-marker', 'private-key-marker', 'private-timeout-marker', 'private-budget-marker', $this->backupFixture);
 });
+
+it('rejects a hardlinked source even if the source path itself is canonical', function (): void {
+    link($this->backupFixture.'/source.sqlite', $this->backupFixture.'/second.sqlite');
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_SOURCE_CONNECTION');
+});
+
+it('rejects a source with disabled foreign key enforcement or table prefixes', function (string $setting, mixed $value): void {
+    config(['database.connections.sqlite.'.$setting => $value]);
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_SOURCE_CONNECTION');
+})->with([['foreign_key_constraints', false], ['prefix', 'legacy_']]);
+
+it('rejects unknown backup environments', function (): void {
+    config(['app.env' => 'private-environment-marker']);
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_SOURCE_CONNECTION');
+});
+
+it('rejects a backup directory beneath an untrusted writable ancestor', function (): void {
+    chmod($this->backupFixture, 0777);
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_ROOT');
+});
+
+it('rejects overlap with a configured external source root including an absent child below a symlink alias', function (string $shape): void {
+    $destination = $this->backupFixture.'/destination';
+    $root = match ($shape) {
+        'same' => $destination,
+        'child' => $destination.'/future-source',
+        'alias' => (function () use ($destination): string {
+            symlink($destination, $this->backupFixture.'/alias');
+
+            return $this->backupFixture.'/alias/future-source';
+        })(),
+    };
+
+    config(['filesystems.disks.additional' => ['driver' => 'local', 'root' => $root]]);
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_ROOT');
+})->with(['same', 'child', 'alias']);
+
+it('rejects reuse of a previous application key or a raw current application key', function (string $shape): void {
+    $key = str_repeat('b', 32);
+
+    if ($shape === 'previous') {
+        config(['app.previous_keys' => ['base64:'.base64_encode($key)]]);
+    } else {
+        config(['app.key' => $key]);
+    }
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_ENCRYPTION_KEY');
+})->with(['previous', 'current']);
+
+it('accepts exact bounded canonical execution values', function (mixed $timeout, mixed $bytes): void {
+    config(['backup.timeout_seconds' => $timeout, 'backup.max_bytes' => $bytes]);
+
+    expect(app(BackupConfiguration::class)->violations())->toBe([]);
+})->with([[1, 1048576], ['3600', '107374182400']]);

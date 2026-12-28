@@ -651,5 +651,51 @@ jobs:
           fi
           echo 'Isolated release migration verification passed.'
 
+      - name: Verify cached backup configuration without data access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          fixture="$(mktemp -d /tmp/sms-backup-preflight.XXXXXX)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          mkdir -m 700 "$fixture/destination"
+          printf 'synthetic source marker' > "$fixture/source.sqlite"
+          export APP_CONFIG_CACHE="$fixture/config.php"
+          export APP_ENV=testing
+          export DB_CONNECTION=sqlite
+          export DB_DATABASE="$fixture/source.sqlite"
+          export DB_URL=''
+          export BACKUP_ENABLED=true
+          export BACKUP_SCHEDULE_ENABLED=false
+          export BACKUP_SOURCE_CONNECTION=sqlite
+          export BACKUP_ROOT="$fixture/destination"
+          export BACKUP_ENCRYPTION_KEY="base64:$(printf '%032d' 7 | base64 -w0)"
+          export BACKUP_TIMEOUT_SECONDS=300
+          export BACKUP_MAX_BYTES=104857600
+          php artisan config:cache --no-interaction
+          output="$(BACKUP_ENABLED=false BACKUP_ROOT=/invalid php artisan backup:check --require-enabled --no-interaction)"
+          [[ "$output" == *'Backup configuration check passed.'* ]]
+          [[ "$output" != *"$fixture"* && "$output" != *"$BACKUP_ENCRYPTION_KEY"* ]]
+          [[ "$(cat "$DB_DATABASE")" == 'synthetic source marker' ]]
+          [[ -z "$(find "$fixture/destination" -mindepth 1 -print -quit)" ]]
+
+          BACKUP_ROOT="$fixture/private-root-marker" php artisan config:cache --no-interaction
+          if output="$(php artisan backup:check --require-enabled --no-interaction 2>&1)"; then
+            echo 'Invalid cached backup configuration unexpectedly passed.'
+            exit 1
+          fi
+          [[ "$output" == *BACKUP_ROOT* && "$output" != *private-root-marker* && "$output" != *"$fixture"* ]]
+          [[ ! -e "$fixture/private-root-marker" ]]
+
+          BACKUP_ENABLED=false php artisan config:cache --no-interaction
+          output="$(BACKUP_ENABLED=true php artisan backup:check --no-interaction)"
+          [[ "$output" == *'Backup is disabled.'* ]]
+          if output="$(php artisan backup:check --require-enabled --no-interaction 2>&1)"; then
+            echo 'Disabled cached backup configuration unexpectedly passed explicit opt-in.'
+            exit 1
+          fi
+          [[ "$output" == *BACKUP_ENABLED* ]]
+          echo 'Cached backup preflight verification passed.'
+
       - name: Run Pest tests
         run: php -d memory_limit=512M vendor/bin/pest
