@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
-use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionPreflightFixture;
 use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
@@ -47,7 +47,7 @@ afterEach(function (): void {
 it('rejects unsafe production session settings without exposing their values', function (string $key, string $label, mixed $value): void {
     config([$key => $value]);
 
-    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
+    $status = ProductionPreflightFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(1)
@@ -96,7 +96,7 @@ it('rejects unsafe production session settings without exposing their values', f
 it('rejects unsafe production idle session lifetimes without modifying the resolved configuration', function (mixed $lifetime): void {
     config(['session.lifetime' => $lifetime]);
 
-    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
+    $status = ProductionPreflightFixture::check(['--require-production' => true]);
 
     expect($status)->toBe(1)
         ->and(Artisan::output())->toContain('SESSION_LIFETIME')
@@ -133,7 +133,7 @@ it('does not let environment loading silently coerce invalid session lifetimes',
 
     config(['session.lifetime' => $resolved['lifetime']]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SESSION_LIFETIME')
         ->not->toContain('private-session-env-marker');
 })->with([
@@ -155,7 +155,7 @@ it('reports multiple unsafe session settings using only stable setting labels', 
         'session.domain' => 'private-session-config-marker.example.test',
     ]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain(
             'SESSION_DRIVER',
             'SESSION_ENCRYPT',
@@ -170,7 +170,7 @@ it('reports multiple unsafe session settings using only stable setting labels', 
 it('accepts the database-backed production session profile and permitted explicit policy variants', function (array $overrides): void {
     config($overrides);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(0)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(0)
         ->and(Artisan::output())->toContain('passed');
 })->with([
     'template defaults' => [[]],
@@ -188,7 +188,7 @@ it('rejects an incompatible host-prefixed cookie path', function (): void {
         'session.cookie' => '__Host-sms-session',
     ]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SESSION_COOKIE');
 });
 
@@ -367,7 +367,7 @@ it('preserves local HTTP session compatibility without production policy enforce
 
     ProductionSessionFixture::resetServices();
 
-    expect(ProductionDatabaseFixture::check())->toBe(0);
+    expect(ProductionPreflightFixture::check())->toBe(0);
 
     $response = $this->getJson('http://localhost:8000/__production-session-probe')
         ->assertOk()
@@ -383,7 +383,7 @@ it('preserves local HTTP session compatibility without production policy enforce
 it('rejects additional ambiguous cookie settings using confidential diagnostics', function (array $overrides, string $label): void {
     config($overrides);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain($label)
         ->not->toContain('private-session-edge-marker');
 })->with([
@@ -402,7 +402,7 @@ it('rejects additional ambiguous cookie settings using confidential diagnostics'
 it('accepts compatible scoped paths and cookie prefixes', function (array $overrides): void {
     config($overrides);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(0);
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(0);
 })->with([
     'base URL trailing slash normalized to exact base path' => [['app.url' => 'https://school.example.test/campus/', 'session.path' => '/campus']],
     'nested deployment scope' => [['app.url' => 'https://school.example.test/campus/office', 'session.path' => '/campus/office']],
@@ -414,7 +414,7 @@ it('accepts compatible scoped paths and cookie prefixes', function (array $overr
 it('rejects noncanonical lifetime representations without coercion', function (mixed $lifetime): void {
     config(['session.lifetime' => $lifetime]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SESSION_LIFETIME')
         ->and(config('session.lifetime'))->toBe($lifetime);
 })->with([

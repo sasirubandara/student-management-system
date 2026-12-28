@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Pdo\Mysql;
 use Symfony\Component\Process\Process;
+use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionSessionFixture;
 
@@ -52,6 +53,7 @@ beforeEach(function (): void {
         'security.headers.hsts.include_subdomains' => false,
         ...ProductionSessionFixture::configuration(),
         ...ProductionDatabaseFixture::configuration(),
+        ...ProductionCacheFixture::configuration(),
     ]);
 });
 

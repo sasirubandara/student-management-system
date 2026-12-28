@@ -75,7 +75,9 @@ jobs:
           DB_USERNAME: sms_ci
           DB_PASSWORD: synthetic-ci-db-password
           DB_URL: ''
-          CACHE_STORE: array
+          CACHE_STORE: database
+          CACHE_LIMITER: database
+          CACHE_PREFIX: 'sms-production-ci:'
           SESSION_DRIVER: database
           SESSION_LIFETIME: '120'
           SESSION_ENCRYPT: 'true'
@@ -107,10 +109,11 @@ jobs:
           export APP_KEY="$(php -r 'echo "base64:".base64_encode(str_repeat("k", 32));')"
 
           # The CLI preflight validates synthetic MySQL; HTTP lifecycle tests use
-          # a separate in-memory SQLite cache and never contact MySQL.
+          # a separate in-memory SQLite and array-cache profile.
           cache_profiles() {
             php artisan config:cache --no-interaction
             APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
+              CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=sms-runtime-ci: \
               php artisan config:cache --no-interaction
           }
 
@@ -120,6 +123,7 @@ jobs:
 
           # Runtime environment overrides cannot alter cached configuration.
           APP_ENV=testing APP_DEBUG=true APP_KEY=invalid APP_URL=http://localhost \
+            CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=invalid \
             php artisan security:check-production --require-production --no-interaction
 
           # A separate HTTP kernel process must use cached values, not runtime overrides.
@@ -356,6 +360,28 @@ jobs:
           fi
 
           echo 'Cached production database and TLS policy verification passed.'
+
+          # Invalid cached cache settings must be diagnosed without eager store
+          # resolution or exposure of driver, connection and prefix values.
+          CACHE_STORE=private-cache-store-marker CACHE_LIMITER=private-cache-limiter-marker \
+            CACHE_PREFIX=private-cache-prefix-marker@host DB_CACHE_CONNECTION=private-cache-connection-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-production-ci: DB_CACHE_CONNECTION=null \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached cache configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE CACHE_LIMITER CACHE_PREFIX DB_CACHE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-*-marker* || "$output" == *InvalidArgumentException* || "$output" == *SQLSTATE* ]]; then
+            echo 'Production diagnostics exposed confidential cache configuration.'
+            exit 1
+          fi
+          echo 'Cached production cache configuration verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

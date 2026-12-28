@@ -4,11 +4,11 @@ namespace App\Providers;
 
 use App\Http\Middleware\EnforceProductionCsrf;
 use App\Services\ProductionSessionConfiguration;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -45,7 +45,15 @@ class AppServiceProvider extends ServiceProvider
                 && ($token->expires_at === null || $token->expires_at->isFuture())
         );
 
-        RateLimiter::for('login', function (Request $request): array {
+        // Register named limits when the framework actually resolves the
+        // limiter. Configuration-only commands must not instantiate a cache
+        // store or expose an invalid driver/connection during bootstrap.
+        $this->callAfterResolving(RateLimiter::class, $this->registerAuthenticationRateLimiters(...));
+    }
+
+    private function registerAuthenticationRateLimiters(RateLimiter $limiter): void
+    {
+        $limiter->for('login', function (Request $request): array {
             $email = $request->input('email');
 
             $normalizedEmail = is_string($email)
@@ -65,7 +73,7 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        RateLimiter::for('api-token', function (Request $request): array {
+        $limiter->for('api-token', function (Request $request): array {
             $ip = $request->ip() ?? 'unknown';
             $limits = [
                 Limit::perMinute(5)->by('api-token-ip:'.$ip),

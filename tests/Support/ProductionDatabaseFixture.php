@@ -2,28 +2,8 @@
 
 namespace Tests\Support;
 
-use Closure;
-use Illuminate\Support\Facades\Artisan;
-
 class ProductionDatabaseFixture
 {
-    /**
-     * Supply a synthetic MySQL profile only for configuration-only checks.
-     * Keep the actual feature test transaction and HTTP lifecycle on SQLite.
-     */
-    public static function withConfiguration(Closure $callback): mixed
-    {
-        $database = config('database');
-
-        config(self::configuration());
-
-        try {
-            return $callback();
-        } finally {
-            config(['database' => $database]);
-        }
-    }
-
     public static function configuration(): array
     {
         return [
@@ -46,10 +26,5 @@ class ProductionDatabaseFixture
                 'options' => [],
             ],
         ];
-    }
-
-    public static function check(array $options = []): int
-    {
-        return self::withConfiguration(fn (): int => Artisan::call('security:check-production', $options));
     }
 }

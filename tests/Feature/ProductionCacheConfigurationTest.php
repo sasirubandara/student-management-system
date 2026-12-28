@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter as RateLimiterFacade;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\Process\Process;
+use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionSessionFixture;
 
@@ -49,17 +50,7 @@ beforeEach(function (): void {
         'security.headers.hsts.include_subdomains' => false,
         ...ProductionSessionFixture::configuration(),
         ...ProductionDatabaseFixture::configuration(),
-        'cache.default' => 'database',
-        'cache.limiter' => null,
-        'cache.prefix' => 'sms-prod-campus-a:',
-        'cache.serializable_classes' => false,
-        'cache.stores.database' => [
-            'driver' => 'database',
-            'connection' => null,
-            'table' => 'cache',
-            'lock_connection' => null,
-            'lock_table' => null,
-        ],
+        ...ProductionCacheFixture::configuration(),
     ]);
 });
 

@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\Process\Process;
-use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionPreflightFixture;
 use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
@@ -88,7 +88,7 @@ dataset('invalid-hsts-ages', [
 it('rejects non-boolean HSTS policy switches without exposing values', function (string $setting, string $label, mixed $value): void {
     config([$setting => $value]);
 
-    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
+    $status = ProductionPreflightFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(1)
@@ -99,7 +99,7 @@ it('rejects non-boolean HSTS policy switches without exposing values', function 
 it('rejects malformed HSTS ages rather than coercing them to a valid or clearing policy', function (mixed $age): void {
     config(['security.headers.hsts.max_age' => $age]);
 
-    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
+    $status = ProductionPreflightFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(1)
@@ -130,7 +130,7 @@ it('reports all invalid HSTS settings even when the policy is disabled or incomp
         'security.headers.hsts.include_subdomains' => 'private-hsts-flag-marker',
     ]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SECURITY_HSTS_MAX_AGE', 'SECURITY_HSTS_INCLUDE_SUBDOMAINS')
         ->not->toContain('private-hsts-age-marker', 'private-hsts-flag-marker');
 
@@ -151,7 +151,7 @@ it('does not let environment loading disguise malformed HSTS ages as valid integ
 
     config(['security.headers.hsts.max_age' => $resolved['headers']['hsts']['max_age']]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SECURITY_HSTS_MAX_AGE')
         ->not->toContain('private-hsts-env-marker');
 
@@ -173,7 +173,7 @@ it('accepts explicit safe HSTS values including deliberate policy clearing', fun
         'security.headers.hsts.include_subdomains' => $subdomains,
     ]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(0)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(0)
         ->and(Artisan::output())->toContain('passed');
 
     $this->getJson('https://school.example.test/__https-policy-target')
@@ -190,7 +190,7 @@ it('accepts explicit safe HSTS values including deliberate policy clearing', fun
 it('accepts a fully valid opt-out HSTS configuration without requiring deployment activation', function (): void {
     config(['security.headers.hsts.enabled' => false]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(0);
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(0);
 
     $this->getJson('https://school.example.test/__https-policy-target')
         ->assertOk()
@@ -499,7 +499,7 @@ it('does not permit an approved alias or modified query to bypass absolute URL s
 it('rejects additional noncanonical HSTS ages without emitting an accidental clearing policy', function (string $age): void {
     config(['security.headers.hsts.max_age' => $age]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SECURITY_HSTS_MAX_AGE');
 
     $this->getJson('https://school.example.test/__https-policy-target')
@@ -519,7 +519,7 @@ it('rejects additional noncanonical HSTS ages without emitting an accidental cle
 it('supports the maximum representable HSTS integer without truncating it', function (): void {
     config(['security.headers.hsts.max_age' => (string) PHP_INT_MAX]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(0);
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(0);
 
     $this->getJson('https://school.example.test/__https-policy-target')
         ->assertOk()
@@ -529,7 +529,7 @@ it('supports the maximum representable HSTS integer without truncating it', func
 it('rejects a missing HSTS policy rather than substituting a default at runtime', function (): void {
     config(['security.headers.hsts' => null]);
 
-    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
+    expect(ProductionPreflightFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SECURITY_HSTS_ENABLED', 'SECURITY_HSTS_MAX_AGE', 'SECURITY_HSTS_INCLUDE_SUBDOMAINS');
 
     $this->getJson('https://school.example.test/__https-policy-target')

@@ -3,7 +3,7 @@
 use App\Services\ProductionConfigurationValidator;
 use Dotenv\Dotenv;
 use Illuminate\Support\Facades\Artisan;
-use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionPreflightFixture;
 use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
@@ -20,7 +20,7 @@ beforeEach(function (): void {
 
 function runProductionConfigurationCheck(array $options = []): array
 {
-    $status = ProductionDatabaseFixture::check($options);
+    $status = ProductionPreflightFixture::check($options);
 
     return [$status, Artisan::output()];
 }
@@ -343,7 +343,7 @@ it('returns stable reusable violation labels without changing configuration', fu
 
     $before = config('app');
     $validator = app(ProductionConfigurationValidator::class);
-    $violations = ProductionDatabaseFixture::withConfiguration(fn (): array => $validator->violations());
+    $violations = ProductionPreflightFixture::withConfiguration(fn (): array => $validator->violations());
 
     expect(array_keys($violations))->toBe(['APP_DEBUG', 'APP_KEY', 'APP_PREVIOUS_KEYS', 'APP_URL'])
         ->and(implode(' ', $violations))->not->toContain('private-key-marker')
