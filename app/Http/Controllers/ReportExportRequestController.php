@@ -5,16 +5,18 @@ namespace App\Http\Controllers;
 use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
 use App\Services\AuditLogger;
+use App\Services\PrivateFileAccess;
 use App\Services\Reports\ReportExportAccess;
+use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportPath;
 use App\Services\Reports\ReportExportRequestCreator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class ReportExportRequestController extends Controller
 {
@@ -26,13 +28,16 @@ class ReportExportRequestController extends Controller
         ReportExportRequestCreator $creator,
         AuditLogger $auditLogger
     ): JsonResponse|RedirectResponse {
+        $actor = $request->user();
+
         $export = DB::transaction(function () use (
             $request,
             $creator,
-            $auditLogger
+            $auditLogger,
+            $actor
         ) {
             $export = $creator->create(
-                $request->user(),
+                $actor,
                 $request->all()
             );
 
@@ -43,7 +48,7 @@ class ReportExportRequestController extends Controller
                     'report_type' => $export->report_type,
                     'format' => $export->format,
                 ],
-                actor: $request->user()
+                actor: $actor
             );
 
             GenerateReportExport::dispatch($export->id)
@@ -111,8 +116,10 @@ class ReportExportRequestController extends Controller
         ReportExportAccess $access,
         AuditLogger $auditLogger
     ): StreamedResponse {
+        $actor = $request->user();
+
         $export = $access->findAuthorized(
-            $request->user(),
+            $actor,
             $exportUuid
         );
 
@@ -151,40 +158,44 @@ class ReportExportRequestController extends Controller
             404
         );
 
-        $disk = Storage::disk('local');
+        $stream = app(PrivateFileAccess::class)->open('local', $expectedPath);
 
-        abort_unless($disk->exists($expectedPath), 404);
+        try {
+            abort_unless(ReportExportContent::validateStream($stream, $export->format), 404);
 
-        $contentType = $export->format === ReportExportRequest::FORMAT_PDF
-            ? 'application/pdf'
-            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            $metadata = fstat($stream);
+            abort_unless(isset($metadata['size']), 404);
 
-        $filename = 'academic-'
-            .$export->report_type
-            .'-report.'
-            .$export->format;
+            $filename = 'academic-'.$export->report_type.'-report.'.$export->format;
+            $response = response()->streamDownload(
+                static fn () => PrivateFileAccess::send($stream),
+                $filename,
+                [
+                    'Content-Type' => ReportExportContent::mimeType($export->format),
+                    'Content-Length' => (string) $metadata['size'],
+                    'Cache-Control' => 'private, no-store',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]
+            );
 
-        $response = $disk->download(
-            $expectedPath,
-            $filename,
-            [
-                'Content-Type' => $contentType,
-                'Cache-Control' => 'private, no-store',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
-        );
+            // Record initiation before releasing the stream to the client.
+            DB::transaction(function () use ($auditLogger, $export, $actor): void {
+                $auditLogger->record(
+                    event: 'reports.export.downloaded',
+                    auditable: $export,
+                    properties: [
+                        'report_type' => $export->report_type,
+                        'format' => $export->format,
+                    ],
+                    actor: $actor
+                );
+            });
 
-        // Records download initiation, not confirmed transfer completion.
-        $auditLogger->record(
-            event: 'reports.export.downloaded',
-            auditable: $export,
-            properties: [
-                'report_type' => $export->report_type,
-                'format' => $export->format,
-            ],
-            actor: $request->user()
-        );
+            return $response;
+        } catch (Throwable $exception) {
+            PrivateFileAccess::close($stream);
 
-        return $response;
+            throw $exception;
+        }
     }
 }

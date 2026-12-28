@@ -8,18 +8,22 @@ use App\Exports\StudentAcademicReportExport;
 use App\Models\AttendanceSession;
 use App\Models\Examination;
 use App\Models\Student;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Reports\AttendanceReportService;
 use App\Services\Reports\ExaminationReportService;
+use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportFilterService;
 use App\Services\Reports\ReportPresentationService;
 use App\Services\Reports\StudentAcademicReportService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Maatwebsite\Excel\Excel as ExcelWriter;
 use Maatwebsite\Excel\Facades\Excel;
+use RuntimeException;
 
 class ReportExportController extends Controller
 {
@@ -35,12 +39,12 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
+        $actor = auth()->user();
+
         $data = array_merge(
             $reports->forExport($student),
             $this->presentationData($presentation)
         );
-
-        $filename = 'student-academic-report-'.$student->id.'.pdf';
 
         // Generate the document before recording the export.
         $pdfContent = Pdf::loadView(
@@ -50,22 +54,14 @@ class ReportExportController extends Controller
             ->setPaper('a4', 'portrait')
             ->output();
 
-        $auditLogger->record(
-            event: 'reports.student.exported',
-            auditable: $student,
-            properties: [
-                'format' => 'pdf',
-                'report_type' => 'student_academic',
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $pdfContent,
+            format: 'pdf',
+            reportType: 'student_academic',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            student: $student
         );
-
-        return response($pdfContent, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /**
@@ -79,6 +75,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -116,23 +114,14 @@ class ReportExportController extends Controller
             ->setPaper('a4', 'landscape')
             ->output();
 
-        $auditLogger->record(
-            event: 'reports.attendance.exported',
-            properties: [
-                'format' => 'pdf',
-                'report_type' => 'attendance',
-                'filters_applied' => collect($filters)
-                    ->contains(fn ($value) => $value !== null && $value !== ''),
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $pdfContent,
+            format: 'pdf',
+            reportType: 'attendance',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            filters: $filters
         );
-
-        return response($pdfContent, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="attendance-report.pdf"',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /**
@@ -146,6 +135,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -183,23 +174,14 @@ class ReportExportController extends Controller
             ->setPaper('a4', 'landscape')
             ->output();
 
-        $auditLogger->record(
-            event: 'reports.examinations.exported',
-            properties: [
-                'format' => 'pdf',
-                'report_type' => 'examinations',
-                'filters_applied' => collect($filters)
-                    ->contains(fn ($value) => $value !== null && $value !== ''),
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $pdfContent,
+            format: 'pdf',
+            reportType: 'examinations',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            filters: $filters
         );
-
-        return response($pdfContent, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="examination-report.pdf"',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /**
@@ -217,6 +199,8 @@ class ReportExportController extends Controller
             Gate::authorize('view', $student);
         }
 
+        $actor = auth()->user();
+
         $data = array_merge(
             $reports->forExport($student),
             $this->presentationData($presentation)
@@ -227,24 +211,14 @@ class ReportExportController extends Controller
             ExcelWriter::XLSX
         );
 
-        $auditLogger->record(
-            event: 'reports.student.exported',
-            auditable: $student,
-            properties: [
-                'format' => 'xlsx',
-                'report_type' => 'student_academic',
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $content,
+            format: 'xlsx',
+            reportType: 'student_academic',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            student: $student
         );
-
-        $filename = 'student-academic-report-'.$student->id.'.xlsx';
-
-        return response($content, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /**
@@ -258,6 +232,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', AttendanceSession::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -294,23 +270,14 @@ class ReportExportController extends Controller
             ExcelWriter::XLSX
         );
 
-        $auditLogger->record(
-            event: 'reports.attendance.exported',
-            properties: [
-                'format' => 'xlsx',
-                'report_type' => 'attendance',
-                'filters_applied' => collect($filters)
-                    ->contains(fn ($value) => $value !== null && $value !== ''),
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $content,
+            format: 'xlsx',
+            reportType: 'attendance',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            filters: $filters
         );
-
-        return response($content, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition' => 'attachment; filename="attendance-report.xlsx"',
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
     }
 
     /**
@@ -324,6 +291,8 @@ class ReportExportController extends Controller
         AuditLogger $auditLogger
     ): Response {
         Gate::authorize('viewAny', Examination::class);
+
+        $actor = $request->user();
 
         $filters = $reportFilters->validate($request);
 
@@ -360,25 +329,62 @@ class ReportExportController extends Controller
             ExcelWriter::XLSX
         );
 
-        $auditLogger->record(
-            event: 'reports.examinations.exported',
-            properties: [
-                'format' => 'xlsx',
-                'report_type' => 'examinations',
-                'filters_applied' => collect($filters)
-                    ->contains(
-                        fn ($value) => $value !== null && $value !== ''
-                    ),
-            ],
-            actor: auth()->user()
+        return $this->directDownload(
+            content: $content,
+            format: 'xlsx',
+            reportType: 'examinations',
+            auditLogger: $auditLogger,
+            actor: $actor,
+            filters: $filters
         );
+    }
 
-        return response($content, 200, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition' => 'attachment; filename="examination-report.xlsx"',
+    private function directDownload(
+        string $content,
+        string $format,
+        string $reportType,
+        AuditLogger $auditLogger,
+        User $actor,
+        ?Student $student = null,
+        array $filters = []
+    ): Response {
+        ReportExportContent::assertValidSignature($content, $format);
+
+        if (($reportType === 'student_academic') !== ($student !== null)) {
+            throw new RuntimeException('Invalid report subject.');
+        }
+
+        [$event, $basename] = match ($reportType) {
+            'student_academic' => ['reports.student.exported', 'student-academic-report-'.$student->id],
+            'attendance' => ['reports.attendance.exported', 'attendance-report'],
+            'examinations' => ['reports.examinations.exported', 'examination-report'],
+        };
+
+        $properties = ['format' => $format, 'report_type' => $reportType];
+
+        if ($student === null) {
+            $properties['filters_applied'] = collect($filters)
+                ->contains(fn ($value) => $value !== null && $value !== '');
+        }
+
+        $response = response($content, 200, [
+            'Content-Type' => ReportExportContent::mimeType($format),
+            'Content-Disposition' => 'attachment; filename="'.$basename.'.'.$format.'"',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+
+        // Keep rendering outside the transaction and release the response only after auditing.
+        DB::transaction(function () use ($auditLogger, $event, $student, $properties, $actor): void {
+            $auditLogger->record(
+                event: $event,
+                auditable: $student,
+                properties: $properties,
+                actor: $actor
+            );
+        });
+
+        return $response;
     }
 
     /**

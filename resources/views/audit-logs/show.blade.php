@@ -90,18 +90,6 @@
                         </td>
                     </tr>
 
-                    <tr>
-                        <th>IP Address</th>
-                        <td>{{ $auditLog->ip_address ?? 'Unavailable' }}</td>
-                    </tr>
-
-                    <tr>
-                        <th>User Agent</th>
-                        <td>
-                            {{ $auditLog->user_agent ?? 'Unavailable' }}
-                        </td>
-                    </tr>
-
                 </tbody>
 
             </table>
@@ -112,16 +100,16 @@
 
             <h2>Activity Properties</h2>
 
-            @if (! empty($auditLog->properties))
+            @if (! empty($properties))
 
                 <pre class="audit-log-properties">{{ json_encode(
-                    $auditLog->properties,
+                    $properties,
                     JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
                 ) }}</pre>
 
             @else
 
-                <p>No additional activity properties were recorded.</p>
+                <p>No additional activity properties are available for display.</p>
 
             @endif
 

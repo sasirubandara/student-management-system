@@ -2,14 +2,20 @@
 
 namespace App\Services;
 
+use App\Exceptions\ApiCredentialsRejected;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\NewAccessToken;
+use Laravel\Sanctum\PersonalAccessToken;
+use RuntimeException;
 
 class ApiTokenService
 {
+    public function __construct(
+        private readonly AuditLogger $auditLogger
+    ) {}
+
     /**
      * Issue a read-only API token after verifying credentials
      * and confirming the account's current security state.
@@ -45,11 +51,67 @@ class ApiTokenService
                 $this->rejectCredentials();
             }
 
-            return $lockedUser->createToken(
+            $issued = $lockedUser->createToken(
                 'student-management-api',
                 ['read'],
                 now()->addDays(7)
             );
+
+            $token = $issued->accessToken;
+
+            // A cancelled insert can still return a token object.
+            if (
+                ! $token->wasRecentlyCreated ||
+                $token->getKey() === null ||
+                ! $lockedUser->tokens()->whereKey($token->getKey())->exists()
+            ) {
+                throw new RuntimeException('API token was not persisted.');
+            }
+
+            $this->auditLogger->recordApiTokenIssued($lockedUser);
+
+            return $issued;
+        }, 3);
+    }
+
+    /**
+     * Return false if the authenticated credential is no longer current.
+     */
+    public function revokeCurrent(User $user): bool
+    {
+        $current = $user->currentAccessToken();
+
+        if (! $current instanceof PersonalAccessToken || $current->getKey() === null) {
+            return false;
+        }
+
+        return DB::transaction(function () use ($user, $current): bool {
+            // Match the account-first lock order used by other credential changes.
+            $owner = User::query()
+                ->whereKey($user->getKey())
+                ->lockForUpdate()
+                ->first();
+
+            if (! $this->isEligible($owner)) {
+                return false;
+            }
+
+            $token = $owner->tokens()
+                ->whereKey($current->getKey())
+                ->lockForUpdate()
+                ->first();
+
+            if ($token === null || ! hash_equals($token->token, $current->token)) {
+                return false;
+            }
+
+            if (! $token->delete() || $token->newQuery()->whereKey($current->getKey())->exists()) {
+                throw new RuntimeException('API token deletion was not completed.');
+            }
+
+            $this->auditLogger->recordApiTokenRevoked($owner);
+
+            return true;
         }, 3);
     }
 
@@ -68,7 +130,7 @@ class ApiTokenService
      */
     private function rejectCredentials(): never
     {
-        throw ValidationException::withMessages([
+        throw ApiCredentialsRejected::withMessages([
             'email' => ['The provided credentials are invalid.'],
         ]);
     }

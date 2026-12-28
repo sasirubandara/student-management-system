@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Student;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NotificationService;
 use Illuminate\Database\Eloquent\Builder;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use RuntimeException;
 
 class StudentController extends Controller
 {
@@ -101,25 +103,33 @@ class StudentController extends Controller
      * Restore an archived student.
      */
     public function restore(
+        Request $request,
         Student $student,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('restore', $student);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         abort_unless($student->trashed(), 404);
 
         DB::transaction(function () use (
+            $actor,
             $student,
             $auditLogger
         ): void {
-            $student->restore();
+            if (! $student->restore()) {
+                throw new RuntimeException('Student restoration was cancelled.');
+            }
 
             $auditLogger->record(
                 'student.restored',
                 $student,
                 [
                     'changed_fields' => ['deleted_at'],
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -157,6 +167,9 @@ class StudentController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $student);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'student_number' => [
                 'required',
@@ -176,6 +189,7 @@ class StudentController extends Controller
         ]);
 
         DB::transaction(function () use (
+            $actor,
             $student,
             $validated,
             $auditLogger
@@ -189,14 +203,17 @@ class StudentController extends Controller
                 return;
             }
 
-            $student->save();
+            if (! $student->save()) {
+                throw new RuntimeException('Student update was cancelled.');
+            }
 
             $auditLogger->record(
                 'student.updated',
                 $student,
                 [
                     'changed_fields' => $changedFields,
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -208,23 +225,31 @@ class StudentController extends Controller
      * Archive a student using soft deletion.
      */
     public function destroy(
+        Request $request,
         Student $student,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('delete', $student);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         DB::transaction(function () use (
+            $actor,
             $student,
             $auditLogger
         ): void {
-            $student->delete();
+            if (! $student->delete()) {
+                throw new RuntimeException('Student archive was cancelled.');
+            }
 
             $auditLogger->record(
                 'student.archived',
                 $student,
                 [
                     'changed_fields' => ['deleted_at'],
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -252,6 +277,9 @@ class StudentController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Student::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'student_number' => [
                 'required',
@@ -268,8 +296,6 @@ class StudentController extends Controller
             'enrollment_date' => ['required', 'date'],
         ]);
 
-        $actor = $request->user();
-
         DB::transaction(function () use (
             $validated,
             $auditLogger,
@@ -278,13 +304,18 @@ class StudentController extends Controller
         ): void {
             $student = Student::create($validated);
 
+            if (! $student->wasRecentlyCreated || ! $student->exists || $student->getKey() === null) {
+                throw new RuntimeException('Student creation was not persisted.');
+            }
+
             // Record the student creation in the audit log.
             $auditLogger->record(
                 'student.created',
                 $student,
                 [
                     'changed_fields' => array_keys($validated),
-                ]
+                ],
+                actor: $actor
             );
 
             // Notify other active administrators and staff.

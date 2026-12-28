@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class TimetableSchedulingService
 {
@@ -103,6 +104,14 @@ class TimetableSchedulingService
                 'end_time' => $endTime,
                 'created_by' => $actor->id,
             ]);
+
+            if (
+                ! $entry->wasRecentlyCreated
+                || ! $entry->exists
+                || $entry->getKey() === null
+            ) {
+                throw new RuntimeException('Timetable entry creation was not persisted.');
+            }
 
             $this->auditLogger->record(
                 event: 'timetable.entry.created',
@@ -223,7 +232,9 @@ class TimetableSchedulingService
                 ];
             }
 
-            $lockedEntry->save();
+            if (! $lockedEntry->save()) {
+                throw new RuntimeException('Timetable entry update was cancelled.');
+            }
 
             $this->auditLogger->record(
                 event: 'timetable.entry.updated',
@@ -268,7 +279,9 @@ class TimetableSchedulingService
                 'changed_fields' => ['deleted'],
             ];
 
-            $lockedEntry->delete();
+            if (! $lockedEntry->delete()) {
+                throw new RuntimeException('Timetable entry deletion was cancelled.');
+            }
 
             $this->auditLogger->record(
                 event: 'timetable.entry.deleted',

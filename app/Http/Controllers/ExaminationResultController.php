@@ -6,6 +6,7 @@ use App\Models\Examination;
 use App\Models\ExaminationResult;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\GradeCalculator;
 use Illuminate\Http\RedirectResponse;
@@ -13,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class ExaminationResultController extends Controller
 {
@@ -25,6 +27,9 @@ class ExaminationResultController extends Controller
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('update', $examination);
+
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
         $validated = $request->validate([
             'results' => [
@@ -85,6 +90,7 @@ class ExaminationResultController extends Controller
         }
 
         DB::transaction(function () use (
+            $actor,
             $examination,
             $validated,
             $enrollments,
@@ -103,9 +109,9 @@ class ExaminationResultController extends Controller
                     ]);
 
                 if ($result->exists) {
-                    Gate::authorize('update', $result);
+                    Gate::forUser($actor)->authorize('update', $result);
                 } else {
-                    Gate::authorize(
+                    Gate::forUser($actor)->authorize(
                         'create',
                         ExaminationResult::class
                     );
@@ -144,7 +150,9 @@ class ExaminationResultController extends Controller
                     continue;
                 }
 
-                $examination->results()->save($result);
+                if (! $examination->results()->save($result)) {
+                    throw new RuntimeException('Examination result save was cancelled.');
+                }
 
                 $properties = [
                     'examination_id' => $examination->getKey(),
@@ -185,7 +193,8 @@ class ExaminationResultController extends Controller
                         ? 'examination.result_created'
                         : 'examination.result_updated',
                     $result,
-                    $properties
+                    $properties,
+                    actor: $actor
                 );
             }
         });
@@ -199,14 +208,19 @@ class ExaminationResultController extends Controller
      * Remove an individual examination result.
      */
     public function destroy(
+        Request $request,
         ExaminationResult $examinationResult,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('delete', $examinationResult);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $examination = $examinationResult->examination;
 
         DB::transaction(function () use (
+            $actor,
             $examinationResult,
             $auditLogger
         ): void {
@@ -225,12 +239,15 @@ class ExaminationResultController extends Controller
                 'changed_fields' => ['deleted'],
             ];
 
-            $lockedResult->delete();
+            if (! $lockedResult->delete()) {
+                throw new RuntimeException('Examination result deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'examination.result_deleted',
                 $lockedResult,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
         });
 

@@ -3,11 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademicClass;
-use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
 use App\Models\TimetableEntry;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Timetables\TimetableTransaction;
 use Illuminate\Database\Eloquent\Builder;
@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class TeachingAssignmentController extends Controller
 {
@@ -105,6 +106,9 @@ class TeachingAssignmentController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', TeachingAssignment::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teacher_id' => [
                 'required',
@@ -140,10 +144,19 @@ class TeachingAssignmentController extends Controller
         ]);
 
         $assignment = DB::transaction(function () use (
+            $actor,
             $validated,
             $auditLogger
         ): TeachingAssignment {
             $assignment = TeachingAssignment::create($validated);
+
+            if (
+                ! $assignment->wasRecentlyCreated
+                || ! $assignment->exists
+                || $assignment->getKey() === null
+            ) {
+                throw new RuntimeException('Teaching assignment creation was not persisted.');
+            }
 
             $auditLogger->record(
                 'teaching_assignment.created',
@@ -152,7 +165,8 @@ class TeachingAssignmentController extends Controller
                     'teacher_id' => $assignment->teacher_id,
                     'academic_class_id' => $assignment->academic_class_id,
                     'subject_id' => $assignment->subject_id,
-                ]
+                ],
+                actor: $actor
             );
 
             return $assignment;
@@ -227,6 +241,9 @@ class TeachingAssignmentController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $teachingAssignment);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teacher_id' => [
                 'required',
@@ -267,6 +284,7 @@ class TeachingAssignmentController extends Controller
         ]);
 
         $timetableTransaction->run(function () use (
+            $actor,
             $teachingAssignment,
             $validated,
             $auditLogger
@@ -287,19 +305,6 @@ class TeachingAssignmentController extends Controller
                 return;
             }
 
-            // A scheduled assignment must retain its teacher,
-            // academic class, and subject.
-            $hasTimetableEntries = TimetableEntry::query()
-                ->where(
-                    'teaching_assignment_id',
-                    $lockedAssignment->id
-                )
-                ->exists();
-
-            $hasExaminations = Examination::query()
-                ->where('teaching_assignment_id', $lockedAssignment->id)
-                ->exists();
-
             $relationshipChanged = array_intersect(
                 $changedFields,
                 [
@@ -309,13 +314,10 @@ class TeachingAssignmentController extends Controller
                 ]
             ) !== [];
 
-            if (
-                $relationshipChanged
-                && ($hasTimetableEntries || $hasExaminations)
-            ) {
+            if ($relationshipChanged && $this->hasAcademicReferences($lockedAssignment)) {
                 throw ValidationException::withMessages([
                     'teacher_id' => 'This teaching assignment is referenced by '
-                        .'scheduled lessons or examinations. Its teacher, '
+                        .'scheduled lessons, examinations, or attendance sessions. Its teacher, '
                         .'academic class, and subject cannot be changed '
                         .'while those records exist.',
                 ]);
@@ -330,7 +332,9 @@ class TeachingAssignmentController extends Controller
                 ];
             }
 
-            $lockedAssignment->save();
+            if (! $lockedAssignment->save()) {
+                throw new RuntimeException('Teaching assignment update was cancelled.');
+            }
 
             $auditLogger->record(
                 'teaching_assignment.updated',
@@ -338,7 +342,8 @@ class TeachingAssignmentController extends Controller
                 [
                     'changed_fields' => $changedFields,
                     'changes' => $changes,
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -355,13 +360,18 @@ class TeachingAssignmentController extends Controller
 - Remove an unused teaching assignment safely.
      */
     public function destroy(
+        Request $request,
         TeachingAssignment $teachingAssignment,
         AuditLogger $auditLogger,
         TimetableTransaction $timetableTransaction
     ): RedirectResponse {
         Gate::authorize('delete', $teachingAssignment);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $timetableTransaction->run(function () use (
+            $actor,
             $teachingAssignment,
             $auditLogger
         ): void {
@@ -370,21 +380,10 @@ class TeachingAssignmentController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $hasTimetableEntries = TimetableEntry::query()
-                ->where(
-                    'teaching_assignment_id',
-                    $lockedAssignment->id
-                )
-                ->exists();
-
-            $hasExaminations = Examination::query()
-                ->where('teaching_assignment_id', $lockedAssignment->id)
-                ->exists();
-
-            if ($hasTimetableEntries || $hasExaminations) {
+            if ($this->hasAcademicReferences($lockedAssignment)) {
                 throw ValidationException::withMessages([
                     'teaching_assignment_id' => 'This teaching assignment is '
-                        .'referenced by scheduled lessons or examinations. '
+                        .'referenced by scheduled lessons, examinations, or attendance sessions. '
                         .'Those academic records must be resolved before '
                         .'the assignment can be deleted.',
                 ]);
@@ -397,12 +396,15 @@ class TeachingAssignmentController extends Controller
                 'changed_fields' => ['deleted'],
             ];
 
-            $lockedAssignment->delete();
+            if (! $lockedAssignment->delete()) {
+                throw new RuntimeException('Teaching assignment deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'teaching_assignment.deleted',
                 $lockedAssignment,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
         });
 
@@ -411,5 +413,12 @@ class TeachingAssignmentController extends Controller
                 'success',
                 'Teaching assignment removed successfully.'
             );
+    }
+
+    private function hasAcademicReferences(TeachingAssignment $assignment): bool
+    {
+        return TimetableEntry::query()->where('teaching_assignment_id', $assignment->id)->exists()
+            || $assignment->examinations()->exists()
+            || $assignment->attendanceSessions()->exists();
     }
 }

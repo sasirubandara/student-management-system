@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Examination;
 use App\Models\Teacher;
 use App\Models\TimetableEntry;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Timetables\TimetableTransaction;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class TeacherController extends Controller
 {
@@ -104,25 +106,33 @@ class TeacherController extends Controller
 - Restore an archived teacher.
      */
     public function restore(
+        Request $request,
         Teacher $teacher,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('restore', $teacher);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         abort_unless($teacher->trashed(), 404);
 
         DB::transaction(function () use (
+            $actor,
             $teacher,
             $auditLogger
         ): void {
-            $teacher->restore();
+            if (! $teacher->restore()) {
+                throw new RuntimeException('Teacher restoration was cancelled.');
+            }
 
             $auditLogger->record(
                 'teacher.restored',
                 $teacher,
                 [
                     'changed_fields' => ['deleted_at'],
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -161,6 +171,9 @@ class TeacherController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $teacher);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teacher_number' => [
                 'required',
@@ -186,6 +199,7 @@ class TeacherController extends Controller
         ]);
 
         $timetableTransaction->run(function () use (
+            $actor,
             $teacher,
             $validated,
             $auditLogger
@@ -237,14 +251,17 @@ class TeacherController extends Controller
                 }
             }
 
-            $lockedTeacher->save();
+            if (! $lockedTeacher->save()) {
+                throw new RuntimeException('Teacher update was cancelled.');
+            }
 
             $auditLogger->record(
                 'teacher.updated',
                 $lockedTeacher,
                 [
                     'changed_fields' => $changedFields,
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -256,13 +273,18 @@ class TeacherController extends Controller
 - Archive a teacher using soft deletion.
      */
     public function destroy(
+        Request $request,
         Teacher $teacher,
         AuditLogger $auditLogger,
         TimetableTransaction $timetableTransaction
     ): RedirectResponse {
         Gate::authorize('delete', $teacher);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $timetableTransaction->run(function () use (
+            $actor,
             $teacher,
             $auditLogger
         ): void {
@@ -300,14 +322,17 @@ class TeacherController extends Controller
                 ]);
             }
 
-            $lockedTeacher->delete();
+            if (! $lockedTeacher->delete()) {
+                throw new RuntimeException('Teacher archive was cancelled.');
+            }
 
             $auditLogger->record(
                 'teacher.archived',
                 $lockedTeacher,
                 [
                     'changed_fields' => ['deleted_at'],
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -334,6 +359,9 @@ class TeacherController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Teacher::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teacher_number' => [
                 'required',
@@ -358,17 +386,23 @@ class TeacherController extends Controller
         ]);
 
         $teacher = DB::transaction(function () use (
+            $actor,
             $validated,
             $auditLogger
         ): Teacher {
             $teacher = Teacher::create($validated);
+
+            if (! $teacher->wasRecentlyCreated || ! $teacher->exists || $teacher->getKey() === null) {
+                throw new RuntimeException('Teacher creation was not persisted.');
+            }
 
             $auditLogger->record(
                 'teacher.created',
                 $teacher,
                 [
                     'changed_fields' => array_keys($validated),
-                ]
+                ],
+                actor: $actor
             );
 
             return $teacher;

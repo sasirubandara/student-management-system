@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class UserController extends Controller
 {
@@ -64,6 +65,9 @@ class UserController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', User::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
@@ -71,6 +75,7 @@ class UserController extends Controller
         ]);
 
         DB::transaction(function () use (
+            $actor,
             $validated,
             $auditLogger
         ): void {
@@ -88,7 +93,8 @@ class UserController extends Controller
                 [
                     'role' => User::ROLE_STAFF,
                     'is_active' => true,
-                ]
+                ],
+                actor: $actor
             );
         });
 
@@ -106,6 +112,10 @@ class UserController extends Controller
     ): RedirectResponse {
         Gate::authorize('updateRole', $user);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+        $actorId = $actor->getKey();
+
         $validated = $request->validate([
             'role' => [
                 'required',
@@ -118,7 +128,7 @@ class UserController extends Controller
         ]);
 
         DB::transaction(function () use (
-            $request,
+            $actorId,
             $user,
             $validated,
             $auditLogger
@@ -134,7 +144,7 @@ class UserController extends Controller
             // Confirm that the acting user is still an active administrator.
             $actingAdministrator = $administratorRecords->firstWhere(
                 'id',
-                $request->user()->getKey()
+                $actorId
             );
 
             abort_unless(
@@ -166,9 +176,9 @@ class UserController extends Controller
             $previousRole = $targetUser->role;
 
             if ($previousRole !== $validated['role']) {
-                $targetUser->update([
-                    'role' => $validated['role'],
-                ]);
+                if (! $targetUser->update(['role' => $validated['role']])) {
+                    throw new RuntimeException('Account role update was cancelled.');
+                }
 
                 $auditLogger->record(
                     'user.role_updated',
@@ -180,13 +190,14 @@ class UserController extends Controller
                                 'new' => $validated['role'],
                             ],
                         ],
-                    ]
+                    ],
+                    actor: $actingAdministrator
                 );
             }
 
         }, 3);
 
-        $isSelfDemotion = $request->user()->getKey() === $user->getKey()
+        $isSelfDemotion = $actorId === $user->getKey()
             && $validated['role'] === User::ROLE_STAFF;
 
         return to_route($isSelfDemotion ? 'students.index' : 'users.index')
@@ -204,6 +215,10 @@ class UserController extends Controller
     ): RedirectResponse {
         Gate::authorize('updateStatus', $user);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+        $actorId = $actor->getKey();
+
         $validated = $request->validate([
             'is_active' => ['required', 'boolean'],
         ]);
@@ -211,7 +226,7 @@ class UserController extends Controller
         $isActive = (bool) $validated['is_active'];
 
         DB::transaction(function () use (
-            $request,
+            $actorId,
             $user,
             $isActive,
             $auditLogger,
@@ -228,7 +243,7 @@ class UserController extends Controller
             // Verify the acting user is still an active administrator.
             $actingAdministrator = $administratorRecords->firstWhere(
                 'id',
-                $request->user()->getKey()
+                $actorId
             );
 
             abort_unless(
@@ -248,7 +263,7 @@ class UserController extends Controller
 
             // Administrators cannot deactivate their own accounts.
             if (
-                $targetUser->getKey() === $request->user()->getKey()
+                $targetUser->getKey() === $actorId
                 && ! $isActive
             ) {
                 throw ValidationException::withMessages([
@@ -271,12 +286,14 @@ class UserController extends Controller
             $previousStatus = $targetUser->isActive();
 
             if ($previousStatus !== $isActive) {
-                $targetUser->update([
-                    'is_active' => $isActive,
-                ]);
+                if (! $targetUser->update(['is_active' => $isActive])) {
+                    throw new RuntimeException('Account status update was cancelled.');
+                }
+
+                $revokedCount = 0;
 
                 if (! $isActive) {
-                    $sessionLifecycleService->advanceAuthenticationVersion(
+                    $revokedCount = $sessionLifecycleService->advanceAuthenticationVersion(
                         $targetUser
                     );
 
@@ -295,8 +312,17 @@ class UserController extends Controller
                                 'new' => $isActive,
                             ],
                         ],
-                    ]
+                    ],
+                    actor: $actingAdministrator
                 );
+
+                if ($revokedCount > 0) {
+                    $auditLogger->recordDeactivationTokenRevocations(
+                        $targetUser,
+                        $actingAdministrator,
+                        $revokedCount
+                    );
+                }
             }
 
         }, 3);

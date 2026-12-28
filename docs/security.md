@@ -425,6 +425,18 @@ Environment-specific security configuration should be managed outside committed 
 
 Never commit production credentials, application encryption keys, API tokens, or private student records.
 
+Use `.env.example` for local HTTP development and `.env.production.example` as a production configuration template. The production template deliberately leaves the application key, HTTPS URL and database credentials unpopulated. Keep the actual environment file outside version control and provision secrets through the deployment environment.
+
+Run the non-mutating configuration preflight after provisioning the environment and rebuilding the configuration cache:
+
+```bash
+php artisan security:check-production --require-production
+```
+
+The command reports fixed setting labels and remediation messages, never configuration values. It checks production environment selection, disabled debugging, encryption cipher and current/previous key compatibility, and an absolute HTTPS application URL without user information, query or fragment. The `--require-production` option rejects any other environment; without it, local and testing environments are skipped. Keys may use the raw format supported by Laravel or canonical base64 encoding. The check does not generate or rotate keys, contact infrastructure, or validate actual TLS, database connectivity or filesystem access. Do not regenerate the key on an existing deployment because encrypted data and sessions may become unreadable.
+
+The preflight reads the resolved Laravel configuration, including when configuration is cached. CI creates an isolated temporary configuration cache using synthetic credentials, verifies both valid and invalid cached settings, and confirms that conflicting process environment values cannot override the cached result. The temporary cache is removed before the application regression suite; no production configuration or external service is used. Rebuild the deployment configuration cache whenever environment settings change, and run the preflight again before activating the release.
+
 ## Automated Security Regression Tests
 
 Run the dedicated security header tests:
@@ -861,6 +873,104 @@ Production deployment must separately address:
 
 The current implementation does not establish comprehensive security certification, production deployment readiness, or protection against every possible application vulnerability.
 
+## Security Logging and Audit Privacy
+
+Issue #79 strengthens the centralized `AuditLogger` without changing the audit table schema or destructively removing historical records.
+
+### Security event coverage
+
+| Event | Attribution | Stored context |
+| --- | --- | --- |
+| `auth.login_succeeded`, `auth.logged_out` | Verified web account | Event and timestamp |
+| `auth.login_failed`, `auth.api_login_failed` | No actor or account target | Event and timestamp |
+| `auth.password_changed` | Verified account | Account reference |
+| `auth.api_token_issued`, `auth.api_token_revoked` | Verified token owner | Account reference |
+| `auth.api_tokens_revoked` | Account owner or authorizing administrator | Account reference, reason and revocation count |
+| User account creation, role and status changes | Authorizing administrator | Permitted account change summaries |
+| Academic, attendance, examination and document mutations | Authorizing user | Affected record reference and permitted change summaries |
+| CSV import/export and template requests | Authorizing user | Counts and boolean indicators where applicable |
+| Direct PDF/XLSX exports | Authorizing user | Format, report type and whether filters were applied, where applicable |
+| Queued export requests and generation | Original requester | Export reference, format and report type |
+| Queued export downloads | Authorized downloader | Export reference, format and report type |
+
+Failed credential events are independently bounded to one entry per channel and source in a fixed 60-second cache window. The cache key uses an application-keyed digest rather than the raw source address. This is distinct from request throttling. It is a best-effort visibility mechanism, not a complete record of every rejected request or a distributed intrusion-detection system.
+
+### Data minimization and historical access
+
+- The recursive property sanitizer removes credential, secret, token, session identifier and network metadata keys, including common naming variants. Strings retained by the sanitizer are limited to 500 characters.
+- Event-specific restrictions additionally reconstruct permitted student, teacher, settings, academic, document, CSV and report properties. Personal field values, institutional contact values, free-text academic remarks, raw export filters, file contents and storage paths are excluded from the corresponding new entries.
+- New entries set `ip_address` and `user_agent` to null. Historical columns remain in the database for compatibility; the detail interface does not render their values.
+- Active administrators retain read-only access to historical activity identifiers, actors, affected records, timestamps and minimized properties. Search operates on event, affected record identifiers and actor identity, not arbitrary property values. Module filters use literal prefixes, and list/detail responses prohibit caching.
+- Historical properties are projected through the same sanitizer at display time. Historical rows remain unchanged. Unknown event properties are subject to the general key-based sanitizer; it is not a general-purpose detector of secrets hidden in arbitrary otherwise-permitted strings.
+- Operational database access, backups, data retention periods and authorized historical data disposal require deployment-specific policy. No automatic deletion or retention period is introduced by this issue.
+
+### Integrity and failure handling
+
+Explicit actor capture preserves the authorized identity across transactions, observer callbacks, report rendering and asynchronous generation. The logger checks that the supplied actor is a persisted user with an unchanged primary key. System events use explicit actor-independent recording when appropriate.
+
+Business mutations and success audit records share their transaction. Cancelled writes, rejected operations and audit persistence failures do not commit misleading success entries. Export content is validated before success auditing, and responses are released only after the audit succeeds. Queued report dispatch occurs after commit. Background completion uses conditional persistence and rollback-aware private file cleanup. An export or download entry records successful generation or download initiation, not delivery confirmation.
+
+Web session authentication and rejected credential logging remain best effort so an audit or diagnostics outage does not turn a rejected login into a successful operation or disrupt a completed session transition. Diagnostics use generic messages without exception details or submitted credentials.
+
+### Regression verification
+
+The local checkpoint before the final academic actor-attribution and export/directory changes passed 3,022 Pest tests and Laravel Pint. The final implementation adds guard-transition regressions for report rendering, queued requests, CSV operations and downloads, plus historical privacy and audit search/filter tests.
+
+The December 27, 2026 [Laravel CI run #184](https://github.com/sasirubandara/student-management-system/actions/runs/52122056110) verified the complete suite with the Composer-resolved security remediation subsequently committed to the lockfile.
+
+| Check | Verified result |
+| --- | --- |
+| Complete Pest suite | 3,151 passed; 15,813 assertions; 47.02 s |
+| Laravel Pint | 384 files passed |
+| Composer validation and platform requirements | Passed |
+| Composer security audit | No advisories reported |
+| npm audit | Zero vulnerabilities reported |
+| Frontend build | Passed |
+| MySQL scheduling and token lifecycle integration ([run #24](https://github.com/sasirubandara/student-management-system/actions/runs/52122062109)) | Passed |
+| Linux report export worker and Chromium integration ([run #37](https://github.com/sasirubandara/student-management-system/actions/runs/52122062046)) | Passed |
+
+The first CI dependency audit detected two December 26 advisories affecting Carbon versions below 3.17.0 (GHSA-5cvh-686p-h46c and GHSA-3hfg-7jjg-93f8). The targeted Composer resolution updated Carbon from 3.16.1 to 3.17.0, Symfony Translation from 8.2.0 to 8.2.2, and Symfony Polyfill Mbstring from 1.43.3 to 1.44.1. The resolved lockfile passed the Laravel CI checks above. The integration runs verified the same application changes with the original committed lockfile; the subsequent PR runs verify deterministic installation from the remediated lockfile. The CI workflow enforces dependency audits rather than bypassing them.
+
+## Production Configuration and Deployment Readiness (Issue #81)
+
+### Configuration and runtime boundaries
+
+The supported production profile is explicit and validated using resolved configuration, including cached settings:
+
+- Valid production environment, disabled debug, compatible current/previous encryption keys and an absolute HTTPS application URL.
+- Explicit trusted proxy and host settings, verified HTTPS URL generation and HSTS policy handling.
+- Encrypted database-backed sessions, secure host-only cookies, bounded lifetime and CSRF origin/token protection.
+- MySQL/InnoDB connection policy, remote certificate verification, shared database cache and rate limiter isolation.
+- Guarded persistent queue workers and scheduler maintenance with verified failure handling and timeout/overlap policies.
+- Dedicated private filesystem roots, authorization, canonical path checks, transactional mutation/cleanup coordination and prevention of generic signed serving.
+
+### Exception responses and operational logs
+
+The production exception handler prevents raw diagnostic payloads and debug rendering in ordinary error responses, while retaining established status and validation/authentication contracts. The managed logging boundary uses allowlisted messages, bounded severity/context, skips custom exception reporters/context in production, and sanitizes Monolog record output before formatting. It contains recursive writes, listener exceptions and failed transports; the default emergency file is `storage/logs/emergency.log` with restricted file permissions where supported.
+
+This privacy boundary applies to managed application channels. Direct I/O, independent third-party logging, handler-specific behavior after the managed Monolog boundary, operating-system and infrastructure logs require independent configuration, access control and monitoring. Database audit records remain a separate minimized business history.
+
+### Deployment verification and CI
+
+`security:check-production --require-production` validates the supported resolved configuration without contacting live backends. `security:verify-deployment` additionally verifies readable nonempty configuration/route/event cache artifacts, rejects a Vite hot file and validates a bounded production manifest, required entrypoints and referenced local asset files. A valid empty generated JavaScript bundle is supported; missing files, unsafe links and malformed references are rejected.
+
+The release command is read-only and reports fixed labels rather than values or paths. It is not a content attestation or proof of cache freshness, actual service connectivity, infrastructure permissions, or deployment success.
+
+CI uses synthetic profiles and isolated cache paths; it verifies real config/route/event/Blade cache generation, cached runtime behavior, built release assets, rejection of an incomplete release, and disposable SQLite migrations with no pending migrations. The dedicated MySQL and Linux worker/Chromium workflows verify their own isolated integration scenarios on pull requests.
+
+On December 28, 2026, [Laravel CI run #241](https://github.com/sasirubandara/student-management-system/actions/runs/52259226247) verified commit `bb5f26c`:
+
+| Check | Verified result |
+| --- | --- |
+| Full Pest suite | 4,475 passed; 25,887 assertions; 92.84 s |
+| Production deployment verification | 45 focused cases passed |
+| Diagnostic confidentiality | 50 focused cases passed |
+| Laravel Pint and Composer validation/platform checks | Passed |
+| Composer audit and npm audit | No known vulnerabilities reported by the tools |
+| Production Vite build and cached release/Blade/migration checks | Passed |
+
+See [Production Deployment Readiness](production-deployment.md) for the operator checklist, infrastructure responsibilities, secret rotation, release commands, backup/restore and rollback limitations. These results establish an application and isolated CI checkpoint, not a live production installation or formal security certification.
+
 ## Further Security Improvements
 
 The planned implementation of HTTP security headers, authentication and session lifecycle protection, authorization and resource access control, and input validation and file security hardening is complete.
@@ -868,9 +978,9 @@ The planned implementation of HTTP security headers, authentication and session 
 Remaining priorities include:
 
 - Monitor token cleanup and review authentication limits against real deployment traffic.
-- Security logging and privacy improvements.
+- Review audit retention and monitoring policies against the actual deployment environment.
 - Automated dependency security checks and regression verification.
-- Production security configuration and deployment validation.
+- Target-environment deployment validation, operational monitoring, supervised workers and independently rehearsed backup/restore.
 - Continued browser compatibility and database concurrency verification.
 
 Operational file security, malware scanning requirements, infrastructure-level resource controls, and production monitoring remain subject to deployment-specific assessment.

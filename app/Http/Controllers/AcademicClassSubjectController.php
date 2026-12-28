@@ -7,6 +7,7 @@ use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TeachingAssignment;
 use App\Models\TimetableEntry;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Timetables\TimetableTransaction;
 use Illuminate\Http\RedirectResponse;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class AcademicClassSubjectController extends Controller
 {
@@ -27,6 +29,9 @@ class AcademicClassSubjectController extends Controller
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('update', $academicClass);
+
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
         $validated = $request->validate([
             'subject_ids' => [
@@ -46,6 +51,7 @@ class AcademicClassSubjectController extends Controller
         ]);
 
         DB::transaction(function () use (
+            $actor,
             $academicClass,
             $validated,
             $auditLogger
@@ -54,13 +60,21 @@ class AcademicClassSubjectController extends Controller
                 $validated['subject_ids']
             );
 
-            foreach ($changes['attached'] as $subjectId) {
+            $attached = $changes['attached'];
+
+            // Verify the complete batch before auditing any new assignment.
+            if ($attached !== [] && $academicClass->subjects()->whereKey($attached)->count() !== count($attached)) {
+                throw new RuntimeException('One or more subject assignments were not persisted.');
+            }
+
+            foreach ($attached as $subjectId) {
                 $auditLogger->record(
                     'academic_class.subject_assigned',
                     $academicClass,
                     [
                         'subject_id' => (int) $subjectId,
-                    ]
+                    ],
+                    actor: $actor
                 );
             }
         });
@@ -73,6 +87,7 @@ class AcademicClassSubjectController extends Controller
      * Remove a subject assignment from an academic class.
      */
     public function destroy(
+        Request $request,
         AcademicClass $academicClass,
         Subject $subject,
         AuditLogger $auditLogger,
@@ -80,7 +95,11 @@ class AcademicClassSubjectController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $academicClass);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $timetableTransaction->run(function () use (
+            $actor,
             $academicClass,
             $subject,
             $auditLogger
@@ -136,14 +155,17 @@ class AcademicClassSubjectController extends Controller
                 ]);
             }
 
-            $lockedClass->subjects()->detach($subject->id);
+            if ($lockedClass->subjects()->detach($subject->id) !== 1) {
+                throw new RuntimeException('Subject assignment removal was not persisted.');
+            }
 
             $auditLogger->record(
                 'academic_class.subject_removed',
                 $lockedClass,
                 [
                     'subject_id' => $subject->getKey(),
-                ]
+                ],
+                actor: $actor
             );
         });
 

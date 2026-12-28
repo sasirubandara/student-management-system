@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class StudentPromotionService
 {
@@ -220,9 +221,11 @@ class StudentPromotionService
             }
 
             // Complete the old enrollment without changing its class.
-            $source->update([
-                'status' => StudentEnrollment::STATUS_COMPLETED,
-            ]);
+            $source->status = StudentEnrollment::STATUS_COMPLETED;
+
+            if (! $source->save()) {
+                throw new RuntimeException('Source enrollment completion was cancelled.');
+            }
 
             // Create an entirely new enrollment.
             $newEnrollment = StudentEnrollment::create([
@@ -232,6 +235,14 @@ class StudentPromotionService
                 'status' => StudentEnrollment::STATUS_ACTIVE,
                 'notes' => null,
             ]);
+
+            if (
+                ! $newEnrollment->wasRecentlyCreated
+                || ! $newEnrollment->exists
+                || $newEnrollment->getKey() === null
+            ) {
+                throw new RuntimeException('Destination enrollment was not persisted.');
+            }
 
             // Record the link between the two enrollments.
             $promotion = StudentPromotion::create([
@@ -243,6 +254,14 @@ class StudentPromotionService
                 'notes' => $validated['notes'],
                 'promoted_by' => $actor->id,
             ]);
+
+            if (
+                ! $promotion->wasRecentlyCreated
+                || ! $promotion->exists
+                || $promotion->getKey() === null
+            ) {
+                throw new RuntimeException('Student promotion was not persisted.');
+            }
 
             // Audit in the same transaction.
             $this->auditLogger->record(

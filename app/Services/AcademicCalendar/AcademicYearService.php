@@ -10,6 +10,7 @@ use Closure;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class AcademicYearService
 {
@@ -32,6 +33,14 @@ class AcademicYearService
                 $this->ensureNoOverlap($validated);
 
                 $academicYear = AcademicYear::query()->create($validated);
+
+                if (
+                    ! $academicYear->wasRecentlyCreated
+                    || ! $academicYear->exists
+                    || $academicYear->getKey() === null
+                ) {
+                    throw new RuntimeException('Academic year creation was not persisted.');
+                }
 
                 if ($onWritten !== null) {
                     $onWritten(
@@ -122,7 +131,9 @@ class AcademicYearService
                         );
 
                         if ($changedFields !== []) {
-                            $year->save();
+                            if (! $year->save()) {
+                                throw new RuntimeException('Academic year update was cancelled.');
+                            }
 
                             if ($onWritten !== null) {
                                 $onWritten(

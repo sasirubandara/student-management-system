@@ -9,6 +9,7 @@ use App\Services\StudentCsvImporter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -35,6 +36,8 @@ class StudentCsvController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Student::class);
 
+        $actor = $request->user();
+
         $validated = $request->validate([
             'file' => [
                 'required',
@@ -45,21 +48,24 @@ class StudentCsvController extends Controller
             ],
         ]);
 
-        $result = $importer->import($validated['file']);
+        // Commit accepted rows and their summary together. Invalid rows remain reportable.
+        $result = DB::transaction(function () use ($importer, $validated, $auditLogger, $actor): array {
+            $result = $importer->import($validated['file']);
 
-        // Record only the import summary, never CSV contents or row data.
-        $auditLogger->record(
-            'student.csv_import_processed',
-            properties: [
-                'imported_rows' => (int) ($result['imported'] ?? 0),
-                'failed_rows' => (int) ($result['failed'] ?? 0),
-                'has_errors' => (
-                    (int) ($result['failed'] ?? 0) > 0
-                    || ! empty($result['file_error'])
-                    || ! empty($result['errors'])
-                ),
-            ]
-        );
+            $auditLogger->record(
+                'student.csv_import_processed',
+                properties: [
+                    'imported_rows' => $result['imported'],
+                    'failed_rows' => $result['failed'],
+                    'has_errors' => $result['failed'] > 0
+                        || ! empty($result['file_error'])
+                        || ! empty($result['errors']),
+                ],
+                actor: $actor
+            );
+
+            return $result;
+        });
 
         $response = redirect()
             ->route('students.import.create')
@@ -87,6 +93,8 @@ class StudentCsvController extends Controller
     ): StreamedResponse {
         Gate::authorize('viewAny', Student::class);
 
+        $actor = $request->user();
+
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
         ]);
@@ -106,17 +114,17 @@ class StudentCsvController extends Controller
             })
             ->orderBy('id');
 
-        // Count the records included in this export without retrieving them.
-        $recordsCount = (clone $students)->count();
-
-        // Record that the export was requested.
-        $auditLogger->record(
-            'student.csv_export_requested',
-            properties: [
-                'records_count' => $recordsCount,
-                'search_filter_applied' => $search !== '',
-            ]
-        );
+        // Finish request auditing before streaming any student data.
+        DB::transaction(function () use ($students, $search, $auditLogger, $actor): void {
+            $auditLogger->record(
+                'student.csv_export_requested',
+                properties: [
+                    'records_count' => (clone $students)->count(),
+                    'search_filter_applied' => $search !== '',
+                ],
+                actor: $actor
+            );
+        });
 
         $filename = 'students-'.now()->format('Y-m-d-His').'.csv';
 
@@ -181,9 +189,14 @@ class StudentCsvController extends Controller
     ): StreamedResponse {
         Gate::authorize('create', Student::class);
 
-        $auditLogger->record(
-            'student.csv_template_download_requested'
-        );
+        $actor = auth()->user();
+
+        DB::transaction(function () use ($auditLogger, $actor): void {
+            $auditLogger->record(
+                'student.csv_template_download_requested',
+                actor: $actor
+            );
+        });
 
         return response()->streamDownload(
             function (): void {

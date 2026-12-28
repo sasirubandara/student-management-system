@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademicClass;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NotificationService;
 use App\Services\StudentEnrollments\ActiveEnrollmentGuard;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class StudentEnrollmentController extends Controller
 {
@@ -148,6 +150,9 @@ class StudentEnrollmentController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', StudentEnrollment::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'student_id' => [
                 'required',
@@ -181,8 +186,6 @@ class StudentEnrollmentController extends Controller
 
             'notes' => ['nullable', 'string', 'max:5000'],
         ]);
-
-        $actor = $request->user();
 
         $enrollment = DB::transaction(function () use (
             $validated,
@@ -229,6 +232,14 @@ class StudentEnrollmentController extends Controller
 
             $enrollment = StudentEnrollment::create($validated);
 
+            if (
+                ! $enrollment->wasRecentlyCreated
+                || ! $enrollment->exists
+                || $enrollment->getKey() === null
+            ) {
+                throw new RuntimeException('Student enrollment creation was not persisted.');
+            }
+
             // Record enrollment creation in the audit log.
             $auditLogger->record(
                 'enrollment.created',
@@ -240,7 +251,8 @@ class StudentEnrollmentController extends Controller
                         'enrollment_date',
                         'status',
                     ],
-                ]
+                ],
+                actor: $actor
             );
 
             // Load related records for the notification message.
@@ -307,6 +319,9 @@ class StudentEnrollmentController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $studentEnrollment);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'enrollment_date' => ['required', 'date'],
             'status' => [
@@ -321,6 +336,7 @@ class StudentEnrollmentController extends Controller
         ]);
 
         DB::transaction(function () use (
+            $actor,
             $studentEnrollment,
             $validated,
             $auditLogger,
@@ -400,14 +416,17 @@ class StudentEnrollmentController extends Controller
                 return;
             }
 
-            $enrollment->save();
+            if (! $enrollment->save()) {
+                throw new RuntimeException('Student enrollment update was cancelled.');
+            }
 
             $auditLogger->record(
                 'enrollment.updated',
                 $enrollment,
                 [
                     'changed_fields' => $changedFields,
-                ]
+                ],
+                actor: $actor
             );
         });
 

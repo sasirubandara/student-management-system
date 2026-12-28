@@ -10,6 +10,7 @@ use App\Models\StudentEnrollment;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Examinations\ExaminationSchedulingService;
 use App\Services\GradeCalculator;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class ExaminationController extends Controller
 {
@@ -232,6 +234,9 @@ class ExaminationController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', Examination::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teaching_assignment_id' => [
                 'required',
@@ -286,8 +291,6 @@ class ExaminationController extends Controller
 
         $this->validatePassMarks($validated);
 
-        $actor = $request->user();
-
         $examination = $schedulingService->run(
             $validated,
             function () use (
@@ -316,6 +319,14 @@ class ExaminationController extends Controller
                     'created_by' => $actor->id,
                 ]);
 
+                if (
+                    ! $examination->wasRecentlyCreated
+                    || ! $examination->exists
+                    || $examination->getKey() === null
+                ) {
+                    throw new RuntimeException('Examination creation was not persisted.');
+                }
+
                 // Record examination creation in the audit log.
                 $auditLogger->record(
                     'examination.created',
@@ -325,7 +336,8 @@ class ExaminationController extends Controller
                             ...array_keys($validated),
                             'created_by',
                         ],
-                    ]
+                    ],
+                    actor: $actor
                 );
 
                 // Load related records for the notification message.
@@ -440,6 +452,9 @@ class ExaminationController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $examination);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teaching_assignment_id' => [
                 'required',
@@ -519,6 +534,7 @@ class ExaminationController extends Controller
                 ], $validated);
             },
             function () use (
+                $actor,
                 $examination,
                 $validated,
                 $auditLogger
@@ -590,7 +606,9 @@ class ExaminationController extends Controller
                     true
                 );
 
-                $lockedExamination->save();
+                if (! $lockedExamination->save()) {
+                    throw new RuntimeException('Examination update was cancelled.');
+                }
 
                 $gradesRecalculated = 0;
 
@@ -599,21 +617,22 @@ class ExaminationController extends Controller
 
                     $results = $lockedExamination
                         ->results()
+                        ->orderBy('id')
+                        ->lockForUpdate()
                         ->get();
 
-                    $gradesRecalculated = $results->count();
+                    foreach ($results as $result) {
+                        $result->grade = $calculator->calculate(
+                            $result->marks_obtained,
+                            $lockedExamination->maximum_marks
+                        );
 
-                    $results->each(function ($result) use (
-                        $calculator,
-                        $validated
-                    ): void {
-                        $result->update([
-                            'grade' => $calculator->calculate(
-                                $result->marks_obtained,
-                                $validated['maximum_marks']
-                            ),
-                        ]);
-                    });
+                        if (! $result->save()) {
+                            throw new RuntimeException('Examination grade recalculation was cancelled.');
+                        }
+
+                        $gradesRecalculated++;
+                    }
                 }
 
                 $properties = [
@@ -634,7 +653,8 @@ class ExaminationController extends Controller
                 $auditLogger->record(
                     'examination.updated',
                     $lockedExamination,
-                    $properties
+                    $properties,
+                    actor: $actor
                 );
             },
             $examination
@@ -649,12 +669,17 @@ class ExaminationController extends Controller
 - Delete an examination that has no results.
      */
     public function destroy(
+        Request $request,
         Examination $examination,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('delete', $examination);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $deleted = DB::transaction(function () use (
+            $actor,
             $examination,
             $auditLogger
         ): bool {
@@ -676,12 +701,15 @@ class ExaminationController extends Controller
                 'changed_fields' => ['deleted'],
             ];
 
-            $lockedExamination->delete();
+            if (! $lockedExamination->delete()) {
+                throw new RuntimeException('Examination deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'examination.deleted',
                 $lockedExamination,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
 
             return true;

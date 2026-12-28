@@ -33,8 +33,10 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
-            'throw' => false,
+            'visibility' => 'private',
+            'directory_visibility' => 'private',
+            'serve' => env('APP_ENV', 'production') !== 'production',
+            'throw' => env('APP_ENV', 'production') === 'production',
             'report' => false,
         ],
 
@@ -51,7 +53,10 @@ return [
             'driver' => 'local',
             'root' => storage_path('app/private/student-documents'),
             'visibility' => 'private',
+            'directory_visibility' => 'private',
+            'serve' => false,
             'throw' => true,
+            'report' => false,
         ],
 
         's3' => [

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\ProductionUrlPolicy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -24,7 +25,8 @@ class AuthController extends Controller
      */
     public function store(
         Request $request,
-        AuditLogger $auditLogger
+        AuditLogger $auditLogger,
+        ProductionUrlPolicy $urls,
     ): RedirectResponse {
         $credentials = $request->validate([
             'email' => ['required', 'email'],
@@ -44,13 +46,20 @@ class AuthController extends Controller
             // Regenerate the session to prevent session fixation.
             $request->session()->regenerate();
 
-            // Record successful authentication.
-            $auditLogger->record('auth.login_succeeded');
+            $auditLogger->recordWebLogin($request->user());
+
+            if ($urls->isProduction()) {
+                $intended = $urls->secureIntendedDestination($request->session()->pull('url.intended'));
+
+                return redirect()->to($intended ?? route('dashboard'));
+            }
 
             return redirect()->intended(
                 route('dashboard')
             );
         }
+
+        $auditLogger->recordFailedWebLogin($request->ip());
 
         return back()
             ->withErrors([
@@ -66,16 +75,14 @@ class AuthController extends Controller
         Request $request,
         AuditLogger $auditLogger
     ): RedirectResponse {
-        // Record the logout before clearing the authenticated session.
-        $auditLogger->record(
-            'auth.logged_out',
-            actor: $request->user()
-        );
+        $actor = $request->user();
 
         Auth::logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        $auditLogger->recordWebLogout($actor);
 
         return redirect()
             ->route('login')

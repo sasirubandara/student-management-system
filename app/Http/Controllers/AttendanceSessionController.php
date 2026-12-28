@@ -9,16 +9,19 @@ use App\Models\StudentEnrollment;
 use App\Models\Subject;
 use App\Models\Teacher;
 use App\Models\TeachingAssignment;
+use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class AttendanceSessionController extends Controller
 {
@@ -218,6 +221,9 @@ class AttendanceSessionController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', AttendanceSession::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'teaching_assignment_id' => [
                 'required',
@@ -232,44 +238,7 @@ class AttendanceSessionController extends Controller
             ],
         ]);
 
-        $duplicateSessionExists = AttendanceSession::query()
-            ->where(
-                'teaching_assignment_id',
-                $validated['teaching_assignment_id']
-            )
-            ->whereDate(
-                'attendance_date',
-                $validated['attendance_date']
-            )
-            ->exists();
-
-        if ($duplicateSessionExists) {
-            throw ValidationException::withMessages([
-                'teaching_assignment_id' => 'An attendance session already exists for this teaching assignment and date.',
-            ]);
-        }
-
-        $teachingAssignment = TeachingAssignment::query()
-            ->whereKey($validated['teaching_assignment_id'])
-            ->whereHas('teacher', function (Builder $query): void {
-                $query->where('status', Teacher::STATUS_ACTIVE);
-            })
-            ->whereHas('academicClass', function (Builder $query): void {
-                $query->where('status', AcademicClass::STATUS_ACTIVE);
-            })
-            ->whereHas('subject', function (Builder $query): void {
-                $query->where('status', Subject::STATUS_ACTIVE);
-            })
-            ->exists();
-
-        if (! $teachingAssignment) {
-            throw ValidationException::withMessages([
-                'teaching_assignment_id' => 'The selected teaching assignment is unavailable. '
-                    .'Select an active teacher, academic class and subject.',
-            ]);
-        }
-
-        $actor = $request->user();
+        $validated['attendance_date'] = Carbon::parse($validated['attendance_date'])->toDateString();
 
         $attendanceSession = DB::transaction(function () use (
             $validated,
@@ -277,11 +246,53 @@ class AttendanceSessionController extends Controller
             $auditLogger,
             $notificationService
         ): AttendanceSession {
+            // Serialize session creation and reassignment on the same assignment row.
+            $assignment = TeachingAssignment::query()
+                ->lockForUpdate()
+                ->find($validated['teaching_assignment_id']);
+
+            // Keep the related records eligible until the session and its audit commit.
+            $teacher = Teacher::query()->sharedLock()->find($assignment?->teacher_id);
+            $academicClass = AcademicClass::query()->sharedLock()->find($assignment?->academic_class_id);
+            $subject = Subject::query()->sharedLock()->find($assignment?->subject_id);
+
+            if (
+                ! $assignment
+                || $teacher?->status !== Teacher::STATUS_ACTIVE
+                || $academicClass?->status !== AcademicClass::STATUS_ACTIVE
+                || $subject?->status !== Subject::STATUS_ACTIVE
+            ) {
+                throw ValidationException::withMessages([
+                    'teaching_assignment_id' => 'The selected teaching assignment is unavailable. '
+                        .'Select an active teacher, academic class and subject.',
+                ]);
+            }
+
+            $duplicate = AttendanceSession::query()
+                ->where('teaching_assignment_id', $assignment->id)
+                ->whereDate('attendance_date', $validated['attendance_date'])
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if ($duplicate) {
+                throw ValidationException::withMessages([
+                    'teaching_assignment_id' => 'An attendance session already exists for this teaching assignment and date.',
+                ]);
+            }
+
             $attendanceSession = AttendanceSession::create([
-                'teaching_assignment_id' => $validated['teaching_assignment_id'],
+                'teaching_assignment_id' => $assignment->id,
                 'attendance_date' => $validated['attendance_date'],
                 'created_by' => $actor->id,
             ]);
+
+            if (
+                ! $attendanceSession->wasRecentlyCreated
+                || ! $attendanceSession->exists
+                || $attendanceSession->getKey() === null
+            ) {
+                throw new RuntimeException('Attendance session creation was not persisted.');
+            }
 
             // Record attendance session creation in the audit log.
             $auditLogger->record(
@@ -293,20 +304,9 @@ class AttendanceSessionController extends Controller
                         'attendance_date',
                         'created_by',
                     ],
-                ]
+                ],
+                actor: $actor
             );
-
-            // Load related records for the notification message.
-            $attendanceSession->load([
-                'teachingAssignment.teacher',
-                'teachingAssignment.academicClass',
-                'teachingAssignment.subject',
-            ]);
-
-            $assignment = $attendanceSession->teachingAssignment;
-            $teacher = $assignment->teacher;
-            $academicClass = $assignment->academicClass;
-            $subject = $assignment->subject;
 
             // Notify other active users.
             $notificationService->notifyOtherActiveUsers(
@@ -327,7 +327,7 @@ class AttendanceSessionController extends Controller
             );
 
             return $attendanceSession;
-        });
+        }, 3);
 
         return to_route('attendance-sessions.show', $attendanceSession)
             ->with('success', 'Attendance session created successfully.');
@@ -376,12 +376,17 @@ class AttendanceSessionController extends Controller
      * Remove an attendance session that has no attendance records.
      */
     public function destroy(
+        Request $request,
         AttendanceSession $attendanceSession,
         AuditLogger $auditLogger
     ): RedirectResponse {
         Gate::authorize('delete', $attendanceSession);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $deleted = DB::transaction(function () use (
+            $actor,
             $attendanceSession,
             $auditLogger
         ): bool {
@@ -394,14 +399,17 @@ class AttendanceSessionController extends Controller
                 return false;
             }
 
-            $lockedSession->delete();
+            if (! $lockedSession->delete()) {
+                throw new RuntimeException('Attendance session deletion was cancelled.');
+            }
 
             $auditLogger->record(
                 'attendance.session_deleted',
                 $lockedSession,
                 [
                     'changed_fields' => ['deleted'],
-                ]
+                ],
+                actor: $actor
             );
 
             return true;

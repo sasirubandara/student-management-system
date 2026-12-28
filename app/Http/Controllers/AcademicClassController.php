@@ -7,6 +7,7 @@ use App\Models\AcademicYear;
 use App\Models\Examination;
 use App\Models\Subject;
 use App\Models\TimetableEntry;
+use App\Models\User;
 use App\Services\AcademicCalendar\AcademicCalendarTransaction;
 use App\Services\AuditLogger;
 use App\Services\Timetables\TimetableTransaction;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class AcademicClassController extends Controller
 {
@@ -76,6 +78,9 @@ class AcademicClassController extends Controller
     ): RedirectResponse {
         Gate::authorize('create', AcademicClass::class);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'code' => ['required', 'string', 'max:20', 'unique:academic_classes,code'],
@@ -97,6 +102,7 @@ class AcademicClassController extends Controller
         ]);
 
         $academicClass = $calendarTransaction->run(function () use (
+            $actor,
             $validated,
             $auditLogger
         ): AcademicClass {
@@ -115,12 +121,21 @@ class AcademicClassController extends Controller
 
             $academicClass = AcademicClass::query()->create($validated);
 
+            if (
+                ! $academicClass->wasRecentlyCreated
+                || ! $academicClass->exists
+                || $academicClass->getKey() === null
+            ) {
+                throw new RuntimeException('Academic class creation was not persisted.');
+            }
+
             $auditLogger->record(
                 'academic_class.created',
                 $academicClass,
                 [
                     'changed_fields' => array_keys($validated),
-                ]
+                ],
+                actor: $actor
             );
 
             return $academicClass;
@@ -190,6 +205,9 @@ class AcademicClassController extends Controller
     ): RedirectResponse {
         Gate::authorize('update', $academicClass);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
 
@@ -223,12 +241,14 @@ class AcademicClassController extends Controller
         ]);
 
         $calendarTransaction->run(function () use (
+            $actor,
             $academicClass,
             $validated,
             $auditLogger,
             $timetableTransaction
         ): void {
             $timetableTransaction->run(function () use (
+                $actor,
                 $academicClass,
                 $validated,
                 $auditLogger
@@ -331,14 +351,17 @@ class AcademicClassController extends Controller
                     }
                 }
 
-                $lockedClass->save();
+                if (! $lockedClass->save()) {
+                    throw new RuntimeException('Academic class update was cancelled.');
+                }
 
                 $auditLogger->record(
                     'academic_class.updated',
                     $lockedClass,
                     [
                         'changed_fields' => $changedFields,
-                    ]
+                    ],
+                    actor: $actor
                 );
             });
         });
@@ -351,13 +374,18 @@ class AcademicClassController extends Controller
 - Soft-delete an academic class.
      */
     public function destroy(
+        Request $request,
         AcademicClass $academicClass,
         AuditLogger $auditLogger,
         TimetableTransaction $timetableTransaction
     ): RedirectResponse {
         Gate::authorize('delete', $academicClass);
 
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $timetableTransaction->run(function () use (
+            $actor,
             $academicClass,
             $auditLogger
         ): void {
@@ -415,12 +443,15 @@ class AcademicClassController extends Controller
                 'changed_fields' => ['deleted_at'],
             ];
 
-            $lockedClass->delete();
+            if (! $lockedClass->delete()) {
+                throw new RuntimeException('Academic class archive was cancelled.');
+            }
 
             $auditLogger->record(
                 'academic_class.archived',
                 $lockedClass,
-                $auditProperties
+                $auditProperties,
+                actor: $actor
             );
         });
 

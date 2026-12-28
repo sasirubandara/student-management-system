@@ -6,6 +6,7 @@ use App\Http\Requests\StoreAcademicTermRequest;
 use App\Http\Requests\UpdateAcademicTermRequest;
 use App\Models\AcademicTerm;
 use App\Models\AcademicYear;
+use App\Models\User;
 use App\Services\AcademicCalendar\AcademicTermService;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
@@ -34,6 +35,9 @@ class AcademicTermController extends Controller
         AcademicTermService $service,
         AuditLogger $auditLogger
     ): RedirectResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $validated = $request->validated();
 
         $validated['academic_year_id'] = $academicYear->id;
@@ -43,14 +47,15 @@ class AcademicTermController extends Controller
             function (
                 AcademicTerm $term,
                 array $changedFields
-            ) use ($auditLogger): void {
+            ) use ($actor, $auditLogger): void {
                 $auditLogger->record(
                     'academic_term.created',
                     $term,
                     [
                         'academic_year_id' => $term->academic_year_id,
                         'changed_fields' => $changedFields,
-                    ]
+                    ],
+                    actor: $actor
                 );
             }
         );
@@ -80,20 +85,24 @@ class AcademicTermController extends Controller
         AcademicTermService $service,
         AuditLogger $auditLogger
     ): RedirectResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+
         $academicTerm = $service->update(
             $academicTerm,
             $request->validated(),
             function (
                 AcademicTerm $term,
                 array $changedFields
-            ) use ($auditLogger): void {
+            ) use ($actor, $auditLogger): void {
                 $auditLogger->record(
                     'academic_term.updated',
                     $term,
                     [
                         'academic_year_id' => $term->academic_year_id,
                         'changed_fields' => $changedFields,
-                    ]
+                    ],
+                    actor: $actor
                 );
             }
         );

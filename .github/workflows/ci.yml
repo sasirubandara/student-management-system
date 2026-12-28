@@ -32,7 +32,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, sqlite3, pdo_sqlite
+          extensions: mbstring, sqlite3, pdo_sqlite, pdo_mysql, pcntl
           coverage: none
           tools: composer:v2
 
@@ -46,6 +46,15 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Verify Composer configuration and dependencies
+        run: |
+          composer validate --strict
+          composer check-platform-reqs
+          composer audit --locked
+
+      - name: Check PHP formatting
+        run: vendor/bin/pint --test
+
       - name: Prepare Laravel environment
         run: |
           cp .env.example .env
@@ -55,8 +64,592 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
+      - name: Audit JavaScript dependencies
+        run: npm audit
+
       - name: Build frontend assets
         run: npm run build
+
+      - name: Verify production readiness with isolated configuration cache
+        shell: bash
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          APP_URL: https://student-management.example.test
+          APP_PREVIOUS_KEYS: ''
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: student_management_ci
+          DB_USERNAME: sms_ci
+          DB_PASSWORD: synthetic-ci-db-password
+          DB_URL: ''
+          CACHE_STORE: database
+          CACHE_LIMITER: database
+          CACHE_PREFIX: 'sms-production-ci:'
+          SESSION_DRIVER: database
+          SESSION_LIFETIME: '120'
+          SESSION_ENCRYPT: 'true'
+          SESSION_SECURE_COOKIE: 'true'
+          SESSION_HTTP_ONLY: 'true'
+          SESSION_SAME_SITE: 'lax'
+          SESSION_DOMAIN: 'null'
+          SESSION_PATH: '/'
+          SESSION_EXPIRE_ON_CLOSE: 'false'
+          SESSION_PARTITIONED_COOKIE: 'false'
+          SESSION_COOKIE: 'sms-ci-session'
+          QUEUE_CONNECTION: database
+          DB_QUEUE_RETRY_AFTER: '90'
+          DB_QUEUE_AFTER_COMMIT: 'true'
+          QUEUE_FAILED_DRIVER: database-uuids
+          MAIL_MAILER: array
+          LOG_CHANNEL: stderr
+          SECURITY_TRUSTED_PROXIES: '203.0.113.10, 2001:db8:abcd::/48'
+          SECURITY_TRUSTED_HOSTS: ' portal.example.test '
+          SECURITY_HSTS_ENABLED: 'true'
+          SECURITY_HSTS_MAX_AGE: '300'
+          SECURITY_HSTS_INCLUDE_SUBDOMAINS: 'false'
+        run: |
+          set -euo pipefail
+          umask 077
+
+          cache_dir="$(mktemp -d "$RUNNER_TEMP/production-preflight.XXXXXX")"
+          export APP_CONFIG_CACHE="$cache_dir/config.php"
+          runtime_cache="$cache_dir/runtime.php"
+          ca_fixture="$cache_dir/mysql-ca.pem"
+          trap 'rm -f -- "$APP_CONFIG_CACHE" "$runtime_cache" "$ca_fixture"; rmdir -- "$cache_dir"' EXIT
+          export APP_KEY="$(php -r 'echo "base64:".base64_encode(str_repeat("k", 32));')"
+
+          # The CLI preflight validates synthetic MySQL; HTTP lifecycle tests use
+          # a separate in-memory SQLite and array-cache profile.
+          cache_profiles() {
+            php artisan config:cache --no-interaction
+            APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
+              CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=sms-runtime-ci: \
+              QUEUE_CONNECTION=sync DB_QUEUE_AFTER_COMMIT=false \
+              php artisan config:cache --no-interaction
+          }
+
+          cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+          test -f "$runtime_cache"
+
+          # Runtime environment overrides cannot alter cached configuration.
+          APP_ENV=testing APP_DEBUG=true APP_KEY=invalid APP_URL=http://localhost \
+            CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=invalid \
+            QUEUE_CONNECTION=sync DB_QUEUE_RETRY_AFTER=0 DB_QUEUE_AFTER_COMMIT=false \
+            php artisan security:check-production --require-production --no-interaction
+
+          # A separate HTTP kernel process must use cached values, not runtime overrides.
+          APP_ENV=testing APP_URL=http://localhost SECURITY_TRUSTED_PROXIES='*' SECURITY_TRUSTED_HOSTS='*' \
+            SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=invalid SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
+            APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/transport-cache.php valid
+
+          # Rebuild an invalid cache; safe runtime values cannot hide cached errors.
+          APP_DEBUG=true APP_URL=https://private-cache-user:private-cache-password@student-management.example.test \
+            cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(APP_ENV=production APP_DEBUG=false APP_URL=https://student-management.example.test \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached production configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'APP_DEBUG' <<< "$output"
+          grep -Fq 'APP_URL' <<< "$output"
+          if [[ "$output" == *private-cache-user* || "$output" == *private-cache-password* ]]; then
+            echo 'Production configuration diagnostics exposed a confidential URL value.'
+            exit 1
+          fi
+
+          # Mixed valid and invalid entries must remain invalid after caching.
+          SECURITY_TRUSTED_PROXIES='203.0.113.10, private-cache-proxy-marker' \
+            SECURITY_TRUSTED_HOSTS='portal.example.test, private-cache-host-marker/path' \
+            cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(SECURITY_TRUSTED_PROXIES='203.0.113.10' SECURITY_TRUSTED_HOSTS='portal.example.test' \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached transport configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'SECURITY_TRUSTED_PROXIES' <<< "$output"
+          grep -Fq 'SECURITY_TRUSTED_HOSTS' <<< "$output"
+          if [[ "$output" == *private-cache-proxy-marker* || "$output" == *private-cache-host-marker* ]]; then
+            echo 'Production configuration diagnostics exposed confidential transport values.'
+            exit 1
+          fi
+
+          SECURITY_TRUSTED_PROXIES='203.0.113.10' SECURITY_TRUSTED_HOSTS='portal.example.test' \
+            APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/transport-cache.php invalid
+
+          # Verify the cached HSTS policy rejects malformed flags and ages without leaking them.
+          SECURITY_HSTS_ENABLED=private-cache-hsts-enabled \
+            SECURITY_HSTS_MAX_AGE=private-cache-hsts-age \
+            SECURITY_HSTS_INCLUDE_SUBDOMAINS=private-cache-hsts-subdomains \
+            cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+
+          if output="$(SECURITY_HSTS_ENABLED=true SECURITY_HSTS_MAX_AGE=300 SECURITY_HSTS_INCLUDE_SUBDOMAINS=false \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached HSTS configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+
+          grep -Fq 'SECURITY_HSTS_ENABLED' <<< "$output"
+          grep -Fq 'SECURITY_HSTS_MAX_AGE' <<< "$output"
+          grep -Fq 'SECURITY_HSTS_INCLUDE_SUBDOMAINS' <<< "$output"
+          if [[ "$output" == *private-cache-hsts-* ]]; then
+            echo 'Production configuration diagnostics exposed confidential HSTS values.'
+            exit 1
+          fi
+
+          SECURITY_HSTS_ENABLED=true SECURITY_HSTS_MAX_AGE=300 SECURITY_HSTS_INCLUDE_SUBDOMAINS=false \
+            APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/transport-cache.php invalid-hsts
+
+          # A cached explicit zero is distinct from disabled and malformed HSTS.
+          SECURITY_HSTS_MAX_AGE=0 cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+          SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
+            php artisan security:check-production --require-production --no-interaction
+          SECURITY_HSTS_ENABLED=false SECURITY_HSTS_MAX_AGE=31536000 SECURITY_HSTS_INCLUDE_SUBDOMAINS=true \
+            APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/transport-cache.php clear-hsts
+
+          # Require an explicit successful completion marker, not only a zero exit code.
+          run_session_cache_check() {
+            local mode="$1"
+            local output
+            if ! output="$(APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/session-cache.php "$mode" 2>&1)"; then
+              echo "Session cache verification process failed: $mode"
+              exit 1
+            fi
+            if ! grep -Fxq "Cached session policy verification passed: $mode" <<< "$output"; then
+              echo "Session cache verification did not reach completion: $mode"
+              exit 1
+            fi
+            if [[ "$output" == *private-cache-session-* || "$output" == *production.ERROR* ]]; then
+              echo "Session cache verification emitted unexpected diagnostic data: $mode"
+              exit 1
+            fi
+            echo "Cached session policy verification passed: $mode"
+          }
+
+          # Verify the actual web session lifecycle using an isolated cached production profile.
+          SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict \
+            cache_profiles
+          SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_SAME_SITE=none \
+            php artisan security:check-production --require-production --no-interaction
+          APP_ENV=testing SESSION_DRIVER=array SESSION_LIFETIME=invalid SESSION_SECURE_COOKIE=false SESSION_COOKIE=invalid \
+            run_session_cache_check valid
+
+          SESSION_COOKIE=__Host-sms-ci-session SESSION_SAME_SITE=strict SESSION_LIFETIME=1 SESSION_EXPIRE_ON_CLOSE=true \
+            cache_profiles
+          SESSION_EXPIRE_ON_CLOSE=false SESSION_LIFETIME=120 \
+            run_session_cache_check minimum
+
+          SESSION_LIFETIME=120private-cache-session-lifetime \
+            cache_profiles
+          if output="$(SESSION_LIFETIME=120 php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached lifetime to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'SESSION_LIFETIME' <<< "$output"
+          if [[ "$output" == *private-cache-session-* ]]; then
+            echo 'Production diagnostics exposed a confidential session value.'
+            exit 1
+          fi
+          SESSION_LIFETIME=120 run_session_cache_check invalid-lifetime
+
+          SESSION_DRIVER=private-cache-session-driver SESSION_SECURE_COOKIE=false SESSION_COOKIE=remember_web_private-cache-session-cookie \
+            cache_profiles
+          if output="$(SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached cookie/storage policy to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in SESSION_DRIVER SESSION_SECURE_COOKIE SESSION_COOKIE; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-session-* ]]; then
+            echo 'Production diagnostics exposed a confidential session value.'
+            exit 1
+          fi
+          SESSION_DRIVER=database SESSION_SECURE_COOKIE=true SESSION_COOKIE=sms-ci-session \
+            run_session_cache_check invalid-cookie
+
+          # Cache a valid production profile with a synthetic previous encryption key.
+          previous_key="$(php -r 'echo "base64:".base64_encode(str_repeat("p", 32));')"
+          APP_PREVIOUS_KEYS="$previous_key" SESSION_COOKIE=__Host-sms-ci-session \
+            cache_profiles
+          test -f "$APP_CONFIG_CACHE"
+
+          # Conflicting runtime values cannot disable the cached production CSRF policy.
+          if ! csrf_output="$(APP_ENV=testing APP_URL=http://localhost APP_PREVIOUS_KEYS=invalid \
+            SECURITY_TRUSTED_PROXIES='*' SESSION_SECURE_COOKIE=false \
+            APP_CONFIG_CACHE="$runtime_cache" php tests/Integration/Production/csrf-cache.php 2>&1)"; then
+            echo 'Cached production CSRF verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production CSRF verification passed.' <<< "$csrf_output"; then
+            echo 'Cached production CSRF verification did not reach completion.'
+            exit 1
+          fi
+          if [[ "$csrf_output" == *private-cache-csrf-* || "$csrf_output" == *production.ERROR* ]]; then
+            echo 'Cached production CSRF verification emitted unexpected diagnostic data.'
+            exit 1
+          fi
+          echo 'Cached production CSRF verification passed.'
+
+          # Remote MySQL preflight checks CA path readability and the resolved
+          # verification flag only. No real certificate or database is used.
+          touch "$ca_fixture"
+          DB_HOST=db.example.test MYSQL_ATTR_SSL_CA="$ca_fixture" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+          if ! output="$(DB_CONNECTION=sqlite DB_HOST=invalid DB_PASSWORD= MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=false \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached verified MySQL configuration to pass.'
+            exit 1
+          fi
+          grep -Fq 'passed' <<< "$output"
+          if [[ "$output" == *"$ca_fixture"* || "$output" == *synthetic-ci-db-password* ]]; then
+            echo 'Production diagnostics exposed confidential database configuration.'
+            exit 1
+          fi
+
+          # Preserve explicit malformed, false, zero and blank options in the cache.
+          for verification in false 0 '' private-cache-db-verification; do
+            DB_HOST=db.example.test MYSQL_ATTR_SSL_CA="$ca_fixture" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT="$verification" \
+              php artisan config:cache --no-interaction
+            if output="$(MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+              php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+              echo 'Expected cached invalid MySQL TLS configuration to fail.'
+              exit 1
+            else
+              status=$?
+              test "$status" -eq 1
+            fi
+            grep -Fq 'MYSQL_ATTR_SSL_VERIFY_SERVER_CERT' <<< "$output"
+            if [[ "$output" == *"$ca_fixture"* || "$output" == *private-cache-db-* || "$output" == *synthetic-ci-db-password* ]]; then
+              echo 'Production diagnostics exposed confidential MySQL TLS configuration.'
+              exit 1
+            fi
+          done
+
+          DB_URL=mysql://private-cache-db-user:private-cache-db-password@db.example.test/other \
+            DB_HOST='private-cache-db-host;port=1' DB_PORT=03306 SESSION_CONNECTION=sqlite \
+            MYSQL_ATTR_SSL_CA="$ca_fixture-private-cache-db-ca" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=false \
+            php artisan config:cache --no-interaction
+          if output="$(DB_URL= DB_HOST=127.0.0.1 DB_PORT=3306 SESSION_CONNECTION=null MYSQL_ATTR_SSL_CA= MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached database overrides to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in DB_URL DB_HOST DB_PORT SESSION_CONNECTION MYSQL_ATTR_SSL_CA MYSQL_ATTR_SSL_VERIFY_SERVER_CERT; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-db-* || "$output" == *"$ca_fixture"* || "$output" == *synthetic-ci-db-password* ]]; then
+            echo 'Production diagnostics exposed confidential database override values.'
+            exit 1
+          fi
+
+          echo 'Cached production database and TLS policy verification passed.'
+
+          # Invalid cached cache settings must be diagnosed without eager store
+          # resolution or exposure of driver, connection and prefix values.
+          CACHE_STORE=private-cache-store-marker CACHE_LIMITER=private-cache-limiter-marker \
+            CACHE_PREFIX=private-cache-prefix-marker@host DB_CACHE_CONNECTION=private-cache-connection-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-production-ci: DB_CACHE_CONNECTION=null \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected invalid cached cache configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE CACHE_LIMITER CACHE_PREFIX DB_CACHE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-*-marker* || "$output" == *InvalidArgumentException* || "$output" == *SQLSTATE* ]]; then
+            echo 'Production diagnostics exposed confidential cache configuration.'
+            exit 1
+          fi
+          # Validate additional resolved cache boundary values even when
+          # runtime environment settings attempt to replace them.
+          CACHE_STORE=failover CACHE_LIMITER=array CACHE_PREFIX= DB_CACHE_TABLE=sessions \
+            DB_CACHE_LOCK_CONNECTION=sqlite DB_CACHE_LOCK_TABLE=cache \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-production-ci: DB_CACHE_TABLE=cache \
+            DB_CACHE_LOCK_CONNECTION=null DB_CACHE_LOCK_TABLE=null \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached non-shared cache profile to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE CACHE_LIMITER CACHE_PREFIX DB_CACHE_TABLE DB_CACHE_LOCK_CONNECTION DB_CACHE_LOCK_TABLE; do
+            grep -Fq "$label" <<< "$output"
+          done
+
+          for limiter in false 0 '' private-cache-limiter-value; do
+            CACHE_LIMITER="$limiter" php artisan config:cache --no-interaction
+            if output="$(CACHE_LIMITER=database php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+              echo 'Expected invalid cached limiter to fail.'
+              exit 1
+            else
+              status=$?
+              test "$status" -eq 1
+            fi
+            grep -Fq 'CACHE_LIMITER' <<< "$output"
+            if [[ "$output" == *private-cache-limiter-value* || "$output" == *InvalidArgumentException* || "$output" == *SQLSTATE* ]]; then
+              echo 'Cached limiter diagnostics exposed configuration.'
+              exit 1
+            fi
+          done
+
+          # Prove that a real cached HTTP kernel resolves the registered
+          # authentication limiters against an isolated database cache.
+          APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
+            CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-cached-throttle: \
+            QUEUE_CONNECTION=sync DB_QUEUE_AFTER_COMMIT=false \
+            php artisan config:cache --no-interaction
+          if ! throttle_output="$(APP_CONFIG_CACHE="$runtime_cache" APP_ENV=testing CACHE_STORE=array \
+            CACHE_LIMITER=array CACHE_PREFIX=invalid php tests/Integration/Production/cache-throttle-cache.php 2>&1)"; then
+            echo 'Cached database authentication throttle verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached database authentication throttle verification passed.' <<< "$throttle_output"; then
+            echo 'Cached database authentication throttle verification did not reach completion.'
+            exit 1
+          fi
+          if [[ "$throttle_output" == *private-cache-probe* || "$throttle_output" == *SQLSTATE* || "$throttle_output" == *production.ERROR* ]]; then
+            echo 'Cached database throttle verification emitted confidential diagnostics.'
+            exit 1
+          fi
+          echo 'Cached database authentication throttle verification passed.'
+          echo 'Cached production cache configuration verification passed.'
+          # Queue diagnostics must retain malformed values after config caching
+          # and must never resolve a backend or expose those values.
+          QUEUE_CONNECTION=private-queue-cache-marker DB_QUEUE_CONNECTION=private-queue-cache-marker \
+            DB_QUEUE_RETRY_AFTER=90private-queue-cache-marker DB_QUEUE_AFTER_COMMIT=false \
+            QUEUE_FAILED_DRIVER=private-queue-cache-marker php artisan config:cache --no-interaction
+          if output="$(QUEUE_CONNECTION=database DB_QUEUE_CONNECTION=null DB_QUEUE_RETRY_AFTER=90 \
+            DB_QUEUE_AFTER_COMMIT=true QUEUE_FAILED_DRIVER=database-uuids \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached queue configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in QUEUE_CONNECTION DB_QUEUE_CONNECTION DB_QUEUE_RETRY_AFTER DB_QUEUE_AFTER_COMMIT QUEUE_FAILED_DRIVER; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-queue-cache-marker* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Production diagnostics exposed confidential queue values.'
+            exit 1
+          fi
+          echo 'Cached production queue configuration verification passed.'
+
+          # Prove cached native worker validation runs before resolving even a
+          # malformed cache backend. Neither command may contact a database.
+          CACHE_STORE=private-worker-cache-marker QUEUE_CONNECTION=private-worker-queue-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database QUEUE_CONNECTION=database timeout 15s php artisan queue:work database \
+            --queue=report-exports --timeout=60 --tries=1 --stop-when-empty 2>&1)"; then
+            echo 'Expected unsafe cached worker configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE QUEUE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-worker-* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached worker startup diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          php artisan config:cache --no-interaction
+          if output="$(timeout 15s php artisan queue:work database --queue=report-exports \
+            --timeout=60private-worker-timeout --tries=1 --stop-when-empty 2>&1)"; then
+            echo 'Expected invalid production worker options to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'QUEUE_WORKER_TIMEOUT' <<< "$output"
+          if [[ "$output" == *private-worker-* || "$output" == *SQLSTATE* ]]; then
+            echo 'Worker option diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          if ! worker_output="$(APP_ENV=testing QUEUE_CONNECTION=sync DB_QUEUE_RETRY_AFTER=0 DB_QUEUE_AFTER_COMMIT=false \
+            php tests/Integration/Production/queue-worker-cache.php 2>&1)"; then
+            echo 'Cached production worker startup verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production worker startup verification passed.' <<< "$worker_output"; then
+            echo 'Cached production worker startup verification did not reach completion.'
+            exit 1
+          fi
+          echo 'Cached production worker startup verification passed.'
+
+          # Prove the real cached scheduler command rejects unsafe prerequisites
+          # before inspecting or launching due tasks, despite safe runtime overrides.
+          CACHE_STORE=private-scheduler-cache-marker QUEUE_CONNECTION=private-scheduler-queue-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database QUEUE_CONNECTION=database timeout 15s php artisan schedule:run 2>&1)"; then
+            echo 'Expected unsafe cached scheduler configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE QUEUE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-scheduler-* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached scheduler diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          php artisan config:cache --no-interaction
+          if ! scheduler_output="$(APP_ENV=testing QUEUE_CONNECTION=sync CACHE_STORE=array \
+            php tests/Integration/Production/scheduler-cache.php 2>&1)"; then
+            echo 'Cached production scheduler verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production scheduler verification passed.' <<< "$scheduler_output"; then
+            echo 'Cached production scheduler verification did not reach completion.'
+            exit 1
+          fi
+          echo 'Cached production scheduler verification passed.'
+          # Verify the real cached storage profile and signed-route lifecycle.
+          FILESYSTEM_DISK=private-storage-cache-marker php artisan config:cache --no-interaction
+          if output="$(APP_ENV=testing FILESYSTEM_DISK=local php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached private storage configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'FILESYSTEM_DISK' <<< "$output"
+          if [[ "$output" == *private-storage-cache-marker* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached storage diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          FILESYSTEM_DISK=local php artisan config:cache --no-interaction
+          export APP_ROUTES_CACHE="$cache_dir/storage-routes.php"
+          trap 'rm -f -- "$APP_CONFIG_CACHE" "$runtime_cache" "$ca_fixture" "$APP_ROUTES_CACHE"; rmdir -- "$cache_dir"' EXIT
+          APP_ENV=testing FILESYSTEM_DISK=public php artisan security:check-production --require-production --no-interaction
+          APP_ENV=testing FILESYSTEM_DISK=public php tests/Integration/Production/private-storage-cache.php
+          APP_ENV=testing FILESYSTEM_DISK=public php artisan route:cache --no-interaction
+          test -f "$APP_ROUTES_CACHE"
+          APP_ENV=testing FILESYSTEM_DISK=public php tests/Integration/Production/private-storage-cache.php
+          echo 'Cached production private storage and routes verification passed.'
+          # The HTTP kernel must protect errors even with an unsafe cached
+          # debug value, regardless of the runtime environment overrides.
+          for cached_debug in false true; do
+            APP_CONFIG_CACHE="$runtime_cache" APP_DEBUG="$cached_debug" \
+              DB_CONNECTION=sqlite DB_DATABASE=:memory: CACHE_STORE=array CACHE_LIMITER=array \
+              CACHE_PREFIX=sms-runtime-ci: QUEUE_CONNECTION=sync DB_QUEUE_AFTER_COMMIT=false \
+              php artisan config:cache --no-interaction
+            if [[ "$cached_debug" == true ]]; then
+              runtime_debug=false
+              expected_debug=debug
+            else
+              runtime_debug=true
+              expected_debug=normal
+            fi
+            if ! exception_output="$(APP_ENV=testing APP_DEBUG="$runtime_debug" APP_CONFIG_CACHE="$runtime_cache" \
+              php tests/Integration/Production/exception-response-cache.php "$expected_debug" 2>&1)"; then
+              grep -F 'Cached exception verification failed:' <<< "$exception_output" || true
+              echo 'Cached production exception verification process failed.'
+              exit 1
+            fi
+            if ! grep -Fxq 'Cached production exception response verification passed.' <<< "$exception_output"; then
+              echo 'Cached production exception verification did not reach completion.'
+              exit 1
+            fi
+            echo "Cached production exception response verification passed (debug=$cached_debug)."
+          done
+          echo 'Cached production configuration and diagnostic privacy checks passed.'
+
+          # Verify the built release using dedicated cache and compiled view
+          # paths. The production configuration is synthetic and no live
+          # database, worker, scheduler or external storage is contacted.
+          export APP_EVENTS_CACHE="$cache_dir/release-events.php"
+          export VIEW_COMPILED_PATH="$cache_dir/views"
+          mkdir -p "$VIEW_COMPILED_PATH"
+          trap 'rm -rf -- "$cache_dir"' EXIT
+          php artisan config:cache --no-interaction
+          php artisan route:cache --no-interaction
+          php artisan event:cache --no-interaction
+          php artisan view:cache --no-interaction
+          test -n "$(find "$VIEW_COMPILED_PATH" -name '*.php' -type f -print -quit)"
+          APP_ENV=testing APP_DEBUG=true php artisan security:verify-deployment --no-interaction
+          echo 'Cached production release verification passed.'
+
+          # A missing event-cache artifact must fail even with safe settings.
+          if release_output="$(APP_EVENTS_CACHE="$cache_dir/missing-events.php" APP_ENV=testing \
+            php artisan security:verify-deployment --no-interaction 2>&1)"; then
+            echo 'Expected incomplete production release verification to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'EVENT_CACHE' <<< "$release_output"
+          test ! -e "$cache_dir/missing-events.php"
+          if [[ "$release_output" == *"$cache_dir"* || "$release_output" == *synthetic-ci-db-password* ]]; then
+            echo 'Release verification disclosed confidential configuration.'
+            exit 1
+          fi
+          echo 'Incomplete cached release verification passed.'
+
+          # Exercise actual migrations exclusively against a new disposable
+          # SQLite database, without using the synthetic MySQL release profile.
+          migration_db="$cache_dir/migration.sqlite"
+          touch "$migration_db"
+          APP_ENV=testing APP_CONFIG_CACHE="$cache_dir/migration-config.php" \
+            APP_ROUTES_CACHE="$cache_dir/migration-routes.php" APP_EVENTS_CACHE="$cache_dir/migration-events.php" \
+            DB_CONNECTION=sqlite DB_DATABASE="$migration_db" CACHE_STORE=array \
+            SESSION_DRIVER=array QUEUE_CONNECTION=sync php artisan migrate --force --no-interaction
+          migration_status="$(APP_ENV=testing APP_CONFIG_CACHE="$cache_dir/migration-config.php" \
+            APP_ROUTES_CACHE="$cache_dir/migration-routes.php" APP_EVENTS_CACHE="$cache_dir/migration-events.php" \
+            DB_CONNECTION=sqlite DB_DATABASE="$migration_db" CACHE_STORE=array \
+            SESSION_DRIVER=array QUEUE_CONNECTION=sync php artisan migrate:status --no-interaction --no-ansi)"
+          if grep -Fq 'Pending' <<< "$migration_status"; then
+            echo 'The disposable database has pending migrations.'
+            exit 1
+          fi
+          echo 'Isolated release migration verification passed.'
 
       - name: Run Pest tests
         run: php -d memory_limit=512M vendor/bin/pest

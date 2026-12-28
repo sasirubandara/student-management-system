@@ -66,4 +66,33 @@ class ReportExportPath
             $value
         ) === 1;
     }
+
+    /**
+     * Recognize only the application's report file names for this export.
+     */
+    public static function isFileInDirectory(string $directory, string $path): bool
+    {
+        $segments = explode('/', $path);
+
+        if (count($segments) !== 4 || implode('/', array_slice($segments, 0, 2)) !== $directory) {
+            return false;
+        }
+
+        [, $uuid, $token, $filename] = $segments;
+        $format = match ($filename) {
+            'report.pdf' => ReportExportRequest::FORMAT_PDF,
+            'report.xlsx' => ReportExportRequest::FORMAT_XLSX,
+            default => null,
+        };
+
+        if ($format === null) {
+            return false;
+        }
+
+        try {
+            return self::file($uuid, $token, $format) === $path;
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+    }
 }

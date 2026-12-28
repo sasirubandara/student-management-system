@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\HstsPolicyConfiguration;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -9,6 +10,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class SecurityHeaders
 {
+    public function __construct(private readonly HstsPolicyConfiguration $hsts) {}
+
     /**
      * Apply the application's HTTP security header baseline.
      */
@@ -73,36 +76,19 @@ class SecurityHeaders
         Request $request,
         Response $response
     ): void {
+        $policy = $this->hsts->headerValue();
+
         if (
-            ! config('security.headers.hsts.enabled', false)
+            $policy === null
+            || $request->attributes->get(ConfigureTransportTrust::REJECTED_ATTRIBUTE, false)
             || ! $request->isSecure()
         ) {
+            $response->headers->remove('Strict-Transport-Security');
+
             return;
         }
 
-        $maxAge = max(
-            0,
-            (int) config(
-                'security.headers.hsts.max_age',
-                31536000
-            )
-        );
-
-        $policy = 'max-age='.$maxAge;
-
-        if (
-            config(
-                'security.headers.hsts.include_subdomains',
-                false
-            )
-        ) {
-            $policy .= '; includeSubDomains';
-        }
-
-        $response->headers->set(
-            'Strict-Transport-Security',
-            $policy
-        );
+        $response->headers->set('Strict-Transport-Security', $policy);
     }
 
     /**
