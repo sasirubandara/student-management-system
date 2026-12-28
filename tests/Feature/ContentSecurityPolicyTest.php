@@ -25,7 +25,9 @@ it('retains independent report only policy and excludes downloads and JSON', fun
     ]);
 
     Route::get('/csp-json', fn () => response()->json(['ok' => true]));
-    Route::get('/csp-download', fn () => response()->streamDownload(fn () => print('fixture'), 'fixture.html', ['Content-Type' => 'text/html']));
+    Route::get('/csp-download', fn () => response()->streamDownload(function (): void {
+        echo 'fixture';
+    }, 'fixture.html', ['Content-Type' => 'text/html']));
     $this->get('/csp-json')->assertOk()
         ->assertHeaderMissing('Content-Security-Policy')
         ->assertHeader('Content-Security-Policy-Report-Only', "default-src 'self'");
