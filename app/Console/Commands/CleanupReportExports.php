@@ -211,7 +211,9 @@ class CleanupReportExports extends Command
                     ->lockForUpdate()
                     ->first();
 
-                if ($current === null) {
+                if ($current === null || $current->uuid !== $export->uuid
+                    || $current->processing_token !== $export->processing_token
+                    || $current->status !== $export->status) {
                     return true;
                 }
 

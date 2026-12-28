@@ -1,7 +1,11 @@
 <?php
 
+use App\Services\PrivateStorageMutation;
+use App\Services\PrivateStorageMutationException;
 use App\Services\ProductionPrivateStorageConfiguration;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 require __DIR__.'/../../../vendor/autoload.php';
 $app = require __DIR__.'/../../../bootstrap/app.php';
@@ -39,6 +43,41 @@ foreach (['storage.local', 'storage.local.upload', 'storage.student_documents', 
 
 foreach (['students.documents.download', 'reports.exports.download'] as $name) {
     requireStorageCacheCondition($routes->getByName($name) !== null);
+}
+
+$mutation = $app->make(PrivateStorageMutation::class);
+
+foreach (['local', 'student_documents'] as $name) {
+    $directory = 'cache-verification-'.Str::uuid();
+    $path = $directory.'/probe.pdf';
+    $disk = Storage::disk($name);
+    $cleanupFailed = false;
+    $snapshot = null;
+
+    try {
+        $snapshot = $mutation->put($name, $path, 'synthetic cached storage probe', function () use (&$cleanupFailed): void {
+            $cleanupFailed = true;
+        });
+        requireStorageCacheCondition(! $cleanupFailed);
+        requireStorageCacheCondition($disk->get($path) === 'synthetic cached storage probe');
+        requireStorageCacheCondition($mutation->capture($name, $path) === $snapshot);
+
+        try {
+            $mutation->put($name, $path, 'replacement', static fn () => null);
+            requireStorageCacheCondition(false);
+        } catch (PrivateStorageMutationException) {
+            requireStorageCacheCondition($disk->get($path) === 'synthetic cached storage probe');
+        }
+
+        $mutation->remove($name, $path, $snapshot);
+        requireStorageCacheCondition(! $disk->exists($path));
+    } finally {
+        if ($snapshot !== null) {
+            $mutation->remove($name, $path, $snapshot);
+        }
+
+        @rmdir($disk->path($directory));
+    }
 }
 
 echo "Cached production private storage verification passed.\n";

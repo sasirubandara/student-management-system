@@ -9,6 +9,8 @@ use App\Models\StudentDocument;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NotificationService;
+use App\Services\PrivateStorageMutation;
+use App\Services\PrivateStorageMutationException;
 use App\Services\ProductionCacheConfiguration;
 use App\Services\ProductionDatabaseConfiguration;
 use App\Services\Reports\ReportExportFileGenerator;
@@ -939,3 +941,132 @@ it('does not delete another file substituted for a newly written document or rep
         ->and($export->fresh()->status)->toBe(ReportExportRequest::STATUS_PENDING)
         ->and(AuditLog::query()->whereIn('event', ['student.document_uploaded', 'reports.export.generated'])->exists())->toBeFalse();
 })->with(['document', 'report']);
+
+it('rejects a physically public file even when the adapter writes the exact requested bytes', function (): void {
+    if (DIRECTORY_SEPARATOR !== '/') {
+        test()->markTestSkipped('POSIX filesystem permissions are required.');
+    }
+
+    $path = 'report-exports/'.Str::uuid().'/'.Str::uuid().'/report.pdf';
+    $disk = Storage::disk('local');
+    $proxy = Mockery::mock($disk)->makePartial();
+    $proxy->shouldReceive('put')->once()->andReturnUsing(function () use ($disk, $path): bool {
+        $disk->put($path, 'private content');
+        chmod($disk->path($path), 0644);
+
+        return true;
+    });
+    Storage::set('local', $proxy);
+
+    expect(fn () => app(PrivateStorageMutation::class)->put('local', $path, 'private content', static fn () => null))
+        ->toThrow(PrivateStorageMutationException::class)
+        ->and($disk->exists($path))->toBeFalse();
+});
+
+it('rejects ambiguous mutation paths without altering an unrelated private file', function (string $path): void {
+    $disk = Storage::disk('local');
+    $disk->put('protected.pdf', 'protected bytes');
+    $mutation = app(PrivateStorageMutation::class);
+
+    expect(fn () => $mutation->put('local', $path, 'replacement', static fn () => null))
+        ->toThrow(PrivateStorageMutationException::class)
+        ->and($disk->get('protected.pdf'))->toBe('protected bytes');
+})->with(['../protected.pdf', '/protected.pdf', 'folder//protected.pdf', 'folder/./protected.pdf', 'folder\\protected.pdf', 'protected.pdf/']);
+
+it('rejects hardlinked private files without changing either physical name', function (): void {
+    $disk = Storage::disk('local');
+    $path = 'protected.pdf';
+    $disk->put($path, 'protected bytes');
+    $outside = $this->writeSandbox.'/outside/linked.pdf';
+
+    if (! function_exists('link') || ! @link($disk->path($path), $outside)) {
+        test()->markTestSkipped('Hard links are not supported by this runtime.');
+    }
+
+    $mutation = app(PrivateStorageMutation::class);
+
+    expect(fn () => $mutation->capture('local', $path))->toThrow(PrivateStorageMutationException::class)
+        ->and(fn () => $mutation->put('local', $path, 'replacement', static fn () => null))->toThrow(PrivateStorageMutationException::class)
+        ->and(File::get($outside))->toBe('protected bytes')
+        ->and($disk->get($path))->toBe('protected bytes');
+});
+
+it('detects a replaced parent directory even when deletion appears to succeed', function (): void {
+    $disk = Storage::disk('local');
+    $path = 'report-exports/'.Str::uuid().'/'.Str::uuid().'/report.pdf';
+    $disk->put($path, 'protected bytes');
+    $mutation = app(PrivateStorageMutation::class);
+    $snapshot = $mutation->capture('local', $path);
+    $directory = dirname($disk->path($path));
+    $proxy = Mockery::mock($disk)->makePartial();
+    $proxy->shouldReceive('delete')->once()->with($path)->andReturnUsing(function () use ($directory): bool {
+        rename($directory, $directory.'-original');
+        mkdir($directory, 0700);
+
+        return true;
+    });
+    Storage::set('local', $proxy);
+
+    expect(fn () => $mutation->remove('local', $path, $snapshot))->toThrow(PrivateStorageMutationException::class)
+        ->and(File::get($directory.'-original/report.pdf'))->toBe('protected bytes');
+});
+
+it('leaves a changed terminal report attempt for the next maintenance scan after commit', function (): void {
+    $export = productionExportRecord($this->writeActor);
+    $oldPath = productionMarkReport($export, ReportExportRequest::STATUS_EXPIRED, (string) Str::uuid());
+    $disk = Storage::disk('local');
+    $disk->put($oldPath, 'previous attempt');
+    $level = DB::transactionLevel();
+    DB::beginTransaction();
+
+    try {
+        [$status] = productionCleanupReport();
+        expect($status)->toBe(0);
+
+        $newPath = productionMarkReport($export, ReportExportRequest::STATUS_EXPIRED, (string) Str::uuid());
+        $disk->put($newPath, 'new attempt');
+        DB::commit();
+    } finally {
+        if (DB::transactionLevel() > $level) {
+            DB::rollBack($level);
+        }
+    }
+
+    expect(DB::transactionLevel())->toBe($level)
+        ->and($disk->get($oldPath))->toBe('previous attempt')
+        ->and($disk->get($newPath))->toBe('new attempt')
+        ->and($export->fresh()->storage_path)->toBe($newPath);
+
+    [$status] = productionCleanupReport();
+
+    expect($status)->toBe(0)
+        ->and($disk->exists($oldPath))->toBeFalse()
+        ->and($disk->exists($newPath))->toBeFalse()
+        ->and($export->fresh()->storage_path)->toBeNull();
+});
+
+it('never deletes a file created after an absent destination was captured', function (): void {
+    $disk = Storage::disk('local');
+    $path = 'report-exports/'.Str::uuid().'/'.Str::uuid().'/report.pdf';
+    $mutation = app(PrivateStorageMutation::class);
+    $snapshot = $mutation->capture('local', $path);
+    $disk->put($path, 'new private bytes');
+
+    expect(fn () => $mutation->remove('local', $path, $snapshot))->toThrow(PrivateStorageMutationException::class)
+        ->and($disk->get($path))->toBe('new private bytes');
+});
+
+it('allows repeated cleanup of a verified absent file without attempting another deletion', function (): void {
+    $disk = Storage::disk('local');
+    $path = 'report-exports/'.Str::uuid().'/'.Str::uuid().'/report.pdf';
+    $mutation = app(PrivateStorageMutation::class);
+    $snapshot = $mutation->put('local', $path, 'private bytes', static fn () => null);
+    $mutation->remove('local', $path, $snapshot);
+    $proxy = Mockery::mock($disk)->makePartial();
+    $proxy->shouldReceive('delete')->never();
+    Storage::set('local', $proxy);
+
+    $mutation->remove('local', $path, $snapshot);
+
+    expect($disk->exists($path))->toBeFalse();
+});

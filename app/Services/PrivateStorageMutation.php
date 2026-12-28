@@ -103,9 +103,10 @@ class PrivateStorageMutation
             }
 
             $disk->delete($path);
+            $this->assertConfiguration();
             $after = $this->inspect($anchor, $root, $path);
 
-            if ($after['file'] !== null || $disk->exists($path)) {
+            if ($after['file'] !== null || ! $this->sameExistingDirectories($current, $after) || $disk->exists($path)) {
                 throw new PrivateStorageMutationException;
             }
         } catch (Throwable) {
@@ -147,7 +148,10 @@ class PrivateStorageMutation
                 $this->remove('local', $path, $snapshot);
             }
 
-            if ($this->reportFiles($anchor, $root, $directory, $validFile) !== [] || $disk->allFiles($directory) !== []) {
+            if ($before !== $this->inspect($anchor, $root, $directory, directory: true)
+                || $this->reportFiles($anchor, $root, $directory, $validFile) !== []
+                || $disk->allFiles($directory) !== []
+                || $before !== $this->inspect($anchor, $root, $directory, directory: true)) {
                 throw new PrivateStorageMutationException;
             }
         } catch (Throwable) {
@@ -173,9 +177,11 @@ class PrivateStorageMutation
                 throw new PrivateStorageMutationException;
             }
 
+            $this->assertConfiguration();
             $written = $this->inspect($anchor, $root, $path);
 
             if (! $this->sameReservation($reservation, $written)
+                || ($this->production() && DIRECTORY_SEPARATOR === '/' && ($written['file']['mode'] & 0077) !== 0)
                 || ! hash_equals($digest, $this->digest($written))
                 || $written !== $this->inspect($anchor, $root, $path)) {
                 throw new PrivateStorageMutationException;
