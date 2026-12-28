@@ -875,7 +875,7 @@ The current implementation does not establish comprehensive security certificati
 
 ## Security Logging and Audit Privacy
 
-Issue #79 strengthens the centralized `AuditLogger` without changing the audit table schema or destructively removing historical records.
+Issue #79 strengthens the centralized `AuditLogger` without changing the audit table schema or destructively removing historical records. Its implementation, originally reviewed in PR #80, was incorporated into PR #82 and squash-merged into main as `865623b`. Issue #79 was reconciled and closed; a separate merge of PR #80 was not required.
 
 ### Security event coverage
 
@@ -958,11 +958,11 @@ The release command is read-only and reports fixed labels rather than values or 
 
 CI uses synthetic profiles and isolated cache paths; it verifies real config/route/event/Blade cache generation, cached runtime behavior, built release assets, rejection of an incomplete release, and disposable SQLite migrations with no pending migrations. The dedicated MySQL and Linux worker/Chromium workflows verify their own isolated integration scenarios on pull requests.
 
-On December 28, 2026, [Laravel CI run #241](https://github.com/sasirubandara/student-management-system/actions/runs/52259226247) verified commit `bb5f26c`:
+On December 28, 2026, post-merge [Laravel CI run #244](https://github.com/sasirubandara/student-management-system/actions/runs/52261825547) verified main commit `865623b` after the squash merge of [PR #82](https://github.com/sasirubandara/student-management-system/pull/82), closing Issue #81. The earlier [run #241](https://github.com/sasirubandara/student-management-system/actions/runs/52259226247) is retained as the pre-merge implementation checkpoint:
 
 | Check | Verified result |
 | --- | --- |
-| Full Pest suite | 4,475 passed; 25,887 assertions; 92.84 s |
+| Full Pest suite | 4,475 passed; 25,887 assertions; 93.13 s |
 | Production deployment verification | 45 focused cases passed |
 | Diagnostic confidentiality | 50 focused cases passed |
 | Laravel Pint and Composer validation/platform checks | Passed |
