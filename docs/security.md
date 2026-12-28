@@ -122,7 +122,7 @@ Report-only mode does not block resources. Server-side violation collection requ
 
 No enforced CSP header is introduced by this implementation.
 
-Future CSP work should include frontend resource inventory, externalization or nonce-based handling of eligible inline scripts, browser compatibility testing, and controlled enforcement.
+Future CSP work should include frontend resource inventory, externalization or nonce-based handling of eligible inline scripts, browser compatibility testing, and controlled enforcement. Issue #85 begins that work; see the [initial CSP architecture assessment](content-security-policy.md). This document still describes the report-only behavior of the verified baseline, not an enabled enforcement profile.
 
 ## Response Compatibility
 
