@@ -7,6 +7,7 @@ use App\Models\ReportExportRequest;
 use App\Models\Student;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\PrivateFileAccess;
 use App\Services\ProductionConfigurationValidator;
 use App\Services\Reports\ReportExportAccess;
 use App\Services\Reports\ReportExportPath;
@@ -15,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
@@ -651,3 +653,341 @@ it('rejects a resolved production disk whose root no longer matches the approved
 
     expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
 })->with(['document', 'report']);
+
+it('rejects nested public links without traversing or changing their targets', function (string $location, string $target): void {
+    $directory = $location === 'web root' ? public_path('assets') : storage_path('app/public/assets');
+    $link = $directory.'/private-storage-edge-marker';
+    $destination = match ($target) {
+        'private directory' => storage_path('app/private'),
+        'dangling private directory' => storage_path('app/private/not-created'),
+        'external directory' => $this->privateStorageSandbox.'/outside',
+    };
+    privateStorageLink($destination, $link);
+    withPrivateStoragePreflight();
+
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_PUBLIC_TREE')
+        ->not->toContain('private-storage-edge-marker')
+        ->not->toContain($this->privateStorageSandbox)
+        ->and(is_link($link))->toBeTrue();
+})->with(['web root', 'public disk'])->with(['private directory', 'dangling private directory', 'external directory']);
+
+it('rechecks physical public storage links after removal or retargeting', function (): void {
+    $link = public_path('storage');
+    privateStorageLink(storage_path('app/public'), $link);
+    withPrivateStoragePreflight();
+
+    [$status] = runPrivateStoragePreflight();
+    expect($status)->toBe(0);
+
+    unlink($link);
+    privateStorageLink(storage_path('app/private'), $link);
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_LINKS')
+        ->not->toContain($this->privateStorageSandbox)
+        ->and(is_link($link))->toBeTrue();
+
+    unlink($link);
+    [$status] = runPrivateStoragePreflight();
+    expect($status)->toBe(0);
+});
+
+it('accepts regular public asset trees and the approved link without creating private storage', function (): void {
+    File::ensureDirectoryExists(public_path('assets/css'));
+    File::ensureDirectoryExists(storage_path('app/public/images'));
+    File::put(public_path('assets/css/app.css'), 'body{}');
+    File::put(storage_path('app/public/images/synthetic.txt'), 'public asset');
+    privateStorageLink(storage_path('app/public'), public_path('storage'));
+    File::deleteDirectory(storage_path('app/private'));
+    withPrivateStoragePreflight();
+
+    [$status] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(0)
+        ->and(is_dir(storage_path('app/private')))->toBeFalse();
+});
+
+it('rejects ambiguous additional filesystem aliases without disclosing their definitions', function (string $variant): void {
+    withPrivateStoragePreflight();
+
+    $alias = match ($variant) {
+        'scoped private' => ['driver' => 'scoped', 'disk' => 'local'],
+        'custom driver' => ['driver' => 'private-storage-edge-marker'],
+        'local prefix' => ['driver' => 'local', 'root' => $this->privateStorageSandbox.'/outside', 'prefix' => '../private-storage-edge-marker'],
+        'relative root' => ['driver' => 'local', 'root' => 'private-storage-edge-marker'],
+        'control character' => ['driver' => 'local', 'root' => $this->privateStorageSandbox."/outside/private-storage-edge-marker\n"],
+        'ambiguous traversal' => ['driver' => 'local', 'root' => $this->privateStorageSandbox.'/outside/../private-storage-edge-marker'],
+        'malformed root' => ['driver' => 'local', 'root' => ['private-storage-edge-marker']],
+    };
+
+    config(['filesystems.disks.private-storage-edge-marker' => $alias]);
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_PRIVATE_ALIASES')
+        ->not->toContain('private-storage-edge-marker')
+        ->not->toContain($this->privateStorageSandbox);
+})->with(['scoped private', 'custom driver', 'local prefix', 'relative root', 'control character', 'ambiguous traversal', 'malformed root']);
+
+it('rejects aliases through existing or dangling symbolic links to confidential storage', function (bool $dangling): void {
+    $link = $this->privateStorageSandbox.'/outside/private-storage-edge-marker';
+    $target = storage_path($dangling ? 'app/private/not-created' : 'app/private');
+    privateStorageLink($target, $link);
+    withPrivateStoragePreflight();
+    config(['filesystems.disks.extra' => ['driver' => 'local', 'root' => $link.'/child', 'serve' => true]]);
+
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_PRIVATE_ALIASES')
+        ->not->toContain('private-storage-edge-marker')
+        ->and(is_link($link))->toBeTrue();
+})->with(['existing destination' => [false], 'dangling destination' => [true]]);
+
+it('preserves disjoint local aliases without path overrides', function (): void {
+    withPrivateStoragePreflight();
+    config(['filesystems.disks.extra' => [
+        'driver' => 'local',
+        'root' => $this->privateStorageSandbox.'/outside',
+        'serve' => false,
+    ]]);
+
+    [$status] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(0);
+});
+
+it('rejects public disk prefix and serving overrides', function (string $key, mixed $value): void {
+    withPrivateStoragePreflight();
+    config(['filesystems.disks.public.'.$key => $value]);
+
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_PUBLIC_OPTIONS')
+        ->not->toContain('private-storage-edge-marker');
+})->with([
+    'prefix' => ['prefix', '../private-storage-edge-marker'],
+    'links' => ['links', 'private-storage-edge-marker'],
+    'generic serving' => ['serve', true],
+]);
+
+it('rejects a replaced storage ancestor even when the configured roots have not changed', function (): void {
+    $appDirectory = storage_path('app');
+    File::moveDirectory($appDirectory, storage_path('app-original'));
+    privateStorageLink(storage_path('app-original'), $appDirectory);
+    withPrivateStoragePreflight();
+
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_LOCAL_ROOT', 'FILESYSTEM_STUDENT_DOCUMENTS_ROOT', 'FILESYSTEM_PUBLIC_ROOT')
+        ->not->toContain($this->privateStorageSandbox);
+});
+
+it('rejects a regular file in place of a private root without removing it', function (): void {
+    $root = storage_path('app/private/student-documents');
+    File::deleteDirectory($root);
+    File::put($root, 'private-storage-edge-marker');
+    withPrivateStoragePreflight();
+
+    [$status, $output] = runPrivateStoragePreflight();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_STUDENT_DOCUMENTS_ROOT')
+        ->not->toContain('private-storage-edge-marker')
+        ->and(File::get($root))->toBe('private-storage-edge-marker');
+});
+
+it('does not treat filesystem inspection restrictions as missing directories or disclose paths', function (): void {
+    $script = <<<'PHP'
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->useStoragePath($argv[1].'/storage');
+$app->usePublicPath($argv[1].'/public');
+$repository = new Illuminate\Config\Repository;
+foreach (json_decode($argv[2], true, 512, JSON_THROW_ON_ERROR) as $key => $value) {
+    $repository->set($key, $value);
+}
+$policy = new App\Services\ProductionPrivateStorageConfiguration($repository);
+ini_set('display_errors', 'stderr');
+error_reporting(E_ALL);
+if (ini_set('open_basedir', getcwd()) === false) {
+    exit(2);
+}
+echo json_encode(array_keys($policy->violations()), JSON_THROW_ON_ERROR);
+PHP;
+
+    $process = new Process([PHP_BINARY, '-r', $script, $this->privateStorageSandbox, json_encode(privateStorageProfile(), JSON_THROW_ON_ERROR)], base_path());
+    $process->mustRun();
+
+    expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toContain('FILESYSTEM_LOCAL_ROOT', 'FILESYSTEM_STUDENT_DOCUMENTS_ROOT', 'FILESYSTEM_PUBLIC_ROOT')
+        ->and($process->getOutput())->not->toContain($this->privateStorageSandbox)
+        ->and($process->getErrorOutput())->toBe('');
+});
+
+it('rejects physical hardlinks to private records and public asset trees', function (string $type): void {
+    $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
+    $this->actingAs($actor);
+    $record = privateStorageAccessRecord($type, $actor);
+    $absolute = config('filesystems.disks.'.$record[0].'.root').'/'.$record[1];
+    File::ensureDirectoryExists(dirname($absolute));
+    File::put($absolute, '%PDF-1.4 private-storage-edge-marker');
+    $link = storage_path('app/public/synthetic.pdf');
+
+    if (! function_exists('link') || ! @link($absolute, $link)) {
+        $this->markTestSkipped('Hardlink creation is not available in this test runtime.');
+    }
+
+    withPrivateStoragePreflight();
+    [$status, $output] = runPrivateStoragePreflight();
+    expect($status)->toBe(1)
+        ->and($output)->toContain('FILESYSTEM_PUBLIC_TREE')
+        ->not->toContain('private-storage-edge-marker');
+
+    config(['database.default' => 'sqlite']);
+    [$status, $message] = privateStorageDownload($record, $actor);
+    expect($status)->toBe(404)
+        ->and($message)->not->toContain('private-storage-edge-marker')
+        ->and(File::get($link))->toBe('%PDF-1.4 private-storage-edge-marker');
+
+    expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
+})->with(['document', 'report']);
+
+it('closes rejected streams when a file or directory is replaced during access', function (string $type, string $mutation): void {
+    if ($mutation !== 'wrong stream' && DIRECTORY_SEPARATOR === '\\') {
+        $this->markTestSkipped('Concurrent replacement of an open file requires POSIX rename semantics.');
+    }
+
+    if ($mutation === 'file symlink replacement') {
+        $probe = $this->privateStorageSandbox.'/probe';
+        privateStorageLink(storage_path('app/private'), $probe);
+        unlink($probe);
+    }
+
+    $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
+    $this->actingAs($actor);
+    $record = privateStorageAccessRecord($type, $actor);
+    $root = config('filesystems.disks.'.$record[0].'.root');
+    $absolute = $root.'/'.$record[1];
+    File::ensureDirectoryExists(dirname($absolute));
+    File::put($absolute, '%PDF-1.4 synthetic private content');
+    $outside = $this->privateStorageSandbox.'/outside/synthetic.pdf';
+    File::put($outside, '%PDF-1.4 private-storage-edge-marker');
+    config(['app.env' => 'production']);
+
+    $stream = fopen($mutation === 'wrong stream' ? $outside : $absolute, 'rb');
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    Storage::shouldReceive('disk')->with($record[0])->once()->andReturn($disk);
+    $disk->shouldReceive('path')->with('')->once()->andReturn($root);
+    $disk->shouldReceive('exists')->with($record[1])->once()->andReturnTrue();
+    $disk->shouldReceive('readStream')->with($record[1])->once()->andReturnUsing(function () use ($mutation, $stream, $absolute, $outside) {
+        if ($mutation === 'file replacement') {
+            rename($absolute, $absolute.'.previous');
+            File::put($absolute, '%PDF-1.4 replacement');
+        }
+
+        if ($mutation === 'file symlink replacement') {
+            rename($absolute, $absolute.'.previous');
+            symlink($outside, $absolute);
+        }
+
+        if ($mutation === 'directory replacement') {
+            rename(dirname($absolute), dirname($absolute).'-previous');
+            File::ensureDirectoryExists(dirname($absolute));
+            File::put($absolute, '%PDF-1.4 replacement');
+        }
+
+        return $stream;
+    });
+
+    try {
+        [$status, $message] = privateStorageDownload($record, $actor);
+
+        expect($status)->toBe(404)
+            ->and($message)->not->toContain('private-storage-edge-marker')
+            ->and(is_resource($stream))->toBeFalse();
+
+        expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
+    } finally {
+        PrivateFileAccess::close($stream);
+    }
+})->with(['document', 'report'])->with(['wrong stream', 'file replacement', 'directory replacement', 'file symlink replacement']);
+
+it('fails closed if a storage anchor is replaced by a symbolic link after policy validation', function (string $type): void {
+    $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
+    $this->actingAs($actor);
+    $record = privateStorageAccessRecord($type, $actor);
+    $root = config('filesystems.disks.'.$record[0].'.root');
+    $absolute = $root.'/'.$record[1];
+    File::ensureDirectoryExists(dirname($absolute));
+    File::put($absolute, '%PDF-1.4 private-storage-edge-marker');
+
+    // Check symlink capability before introducing a mocked filesystem.
+    $probe = $this->privateStorageSandbox.'/probe';
+    privateStorageLink(storage_path('app'), $probe);
+    unlink($probe);
+    config(['app.env' => 'production']);
+
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    Storage::shouldReceive('disk')->with($record[0])->once()->andReturn($disk);
+    $disk->shouldReceive('path')->with('')->once()->andReturnUsing(function () use ($root) {
+        rename(storage_path('app'), storage_path('app-original'));
+        symlink(storage_path('app-original'), storage_path('app'));
+
+        return $root;
+    });
+    $disk->shouldNotReceive('exists');
+    $disk->shouldNotReceive('readStream');
+
+    [$status, $message] = privateStorageDownload($record, $actor);
+
+    expect($status)->toBe(404)
+        ->and($message)->not->toContain('private-storage-edge-marker');
+
+    expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
+})->with(['document', 'report']);
+
+it('keeps storage and logging failures confidential when a backend returns no readable stream', function (string $type): void {
+    $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
+    $this->actingAs($actor);
+    $record = privateStorageAccessRecord($type, $actor);
+    $root = config('filesystems.disks.'.$record[0].'.root');
+    $absolute = $root.'/'.$record[1];
+    File::ensureDirectoryExists(dirname($absolute));
+    File::put($absolute, '%PDF-1.4 synthetic private content');
+    config(['app.env' => 'production']);
+
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    Storage::shouldReceive('disk')->with($record[0])->once()->andReturn($disk);
+    $disk->shouldReceive('path')->with('')->once()->andReturn($root);
+    $disk->shouldReceive('exists')->with($record[1])->once()->andReturnTrue();
+    $disk->shouldReceive('readStream')->with($record[1])->once()->andReturn(null);
+    Log::shouldReceive('warning')->with('Private file access failed.')->once()->andThrow(new RuntimeException('private-storage-edge-marker'));
+
+    [$status, $message] = privateStorageDownload($record, $actor);
+
+    expect($status)->toBe(503)
+        ->and($message)->toBe('Private file storage is temporarily unavailable.');
+
+    expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
+})->with(['document', 'report']);
+
+it('does not expose late stream or logging failures after attachment headers have been sent', function (): void {
+    $stream = fopen('php://temp', 'w+b');
+    fclose($stream);
+    Log::shouldReceive('warning')->with('Private file access failed.')->once()->andThrow(new RuntimeException('private-storage-edge-marker'));
+
+    ob_start();
+    try {
+        PrivateFileAccess::send($stream);
+    } finally {
+        $output = ob_get_clean();
+    }
+
+    expect($output)->toBe('');
+});

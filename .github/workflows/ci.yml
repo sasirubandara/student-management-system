@@ -540,6 +540,30 @@ jobs:
             exit 1
           fi
           echo 'Cached production scheduler verification passed.'
+          # Verify the real cached storage profile and signed-route lifecycle.
+          FILESYSTEM_DISK=private-storage-cache-marker php artisan config:cache --no-interaction
+          if output="$(APP_ENV=testing FILESYSTEM_DISK=local php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached private storage configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'FILESYSTEM_DISK' <<< "$output"
+          if [[ "$output" == *private-storage-cache-marker* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached storage diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          FILESYSTEM_DISK=local php artisan config:cache --no-interaction
+          export APP_ROUTES_CACHE="$cache_dir/storage-routes.php"
+          trap 'rm -f -- "$APP_CONFIG_CACHE" "$runtime_cache" "$ca_fixture" "$APP_ROUTES_CACHE"; rmdir -- "$cache_dir"' EXIT
+          APP_ENV=testing FILESYSTEM_DISK=public php artisan security:check-production --require-production --no-interaction
+          APP_ENV=testing FILESYSTEM_DISK=public php tests/Integration/Production/private-storage-cache.php
+          APP_ENV=testing FILESYSTEM_DISK=public php artisan route:cache --no-interaction
+          test -f "$APP_ROUTES_CACHE"
+          APP_ENV=testing FILESYSTEM_DISK=public php tests/Integration/Production/private-storage-cache.php
+          echo 'Cached production private storage and routes verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

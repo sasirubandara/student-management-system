@@ -15,9 +15,7 @@ class PrivateFileAccess
     ) {}
 
     /**
-     * Open an already authorized, application-validated private file before
-     * constructing a response. Only a regular file under the resolved disk
-     * root may be streamed; reject symbolic links along the entire relative path.
+     * Open an already authorized, application-validated regular private file.
      *
      * @return resource
      */
@@ -27,13 +25,19 @@ class PrivateFileAccess
 
         abort_unless(in_array($name, ['local', 'student_documents'], true), 404);
 
-        if ($production && $this->policy->violations() !== []) {
+        try {
+            $verified = ! $production || $this->policy->violations(inspectPublicTree: false) === [];
+        } catch (Throwable) {
+            $this->unavailable();
+        }
+
+        if (! $verified) {
             $this->unavailable();
         }
 
         try {
             $disk = Storage::disk($name);
-            $root = $disk->path('');
+            $root = rtrim($disk->path(''), '/\\');
         } catch (Throwable) {
             $this->unavailable();
         }
@@ -42,11 +46,17 @@ class PrivateFileAccess
             $this->unavailable();
         }
 
-        $absolute = $this->regularFilePath($root, $path);
-        abort_if($absolute === null, 404);
+        // In production check the entire chain from the configured storage
+        // anchor, not just the selected disk root and its relative path.
+        $anchor = $production ? storage_path() : $root;
 
-        $before = @stat($absolute);
-        abort_unless(is_array($before), 404);
+        try {
+            $before = $this->snapshot($anchor, $root, $path);
+        } catch (Throwable) {
+            $this->unavailable();
+        }
+
+        abort_if($before === null, 404);
 
         try {
             $exists = $disk->exists($path);
@@ -57,24 +67,23 @@ class PrivateFileAccess
 
         abort_unless($exists, 404);
 
-        if (! is_resource($stream)) {
+        if (! is_resource($stream) || get_resource_type($stream) !== 'stream') {
             $this->unavailable();
         }
 
         try {
             $opened = @fstat($stream);
-            $current = $this->regularFilePath($root, $path);
-            $after = $current === null ? false : @stat($current);
+            $after = $this->snapshot($anchor, $root, $path);
         } catch (Throwable) {
-            fclose($stream);
+            self::close($stream);
 
             $this->unavailable();
         }
 
-        // Recheck the path and opened inode before exposing any data. This
-        // also detects a disk adapter returning a stream for a different file.
-        if (! $this->sameFile($before, $opened) || ! $this->sameFile($before, $after)) {
-            fclose($stream);
+        // Detect changed directory/file identities, symlink swaps, hard
+        // links and adapters that return streams for another physical file.
+        if ($before !== $after || $opened === false || end($before) !== $this->identity($opened)) {
+            self::close($stream);
 
             abort(404);
         }
@@ -83,8 +92,8 @@ class PrivateFileAccess
     }
 
     /**
-     * Stream an already opened file without allowing a late filesystem
-     * exception to expose its details after the response headers are sent.
+     * Stream an already opened file without exposing late read failures
+     * after response headers have been sent.
      *
      * @param  resource  $stream
      */
@@ -97,55 +106,117 @@ class PrivateFileAccess
         } catch (Throwable) {
             self::warn();
         } finally {
-            fclose($stream);
+            self::close($stream);
         }
     }
 
-    private function regularFilePath(string $root, string $path): ?string
+    public static function close(mixed $stream): void
+    {
+        try {
+            if (is_resource($stream) && get_resource_type($stream) === 'stream') {
+                @fclose($stream);
+            }
+        } catch (Throwable) {
+            self::warn();
+        }
+    }
+
+    /**
+     * Inspect physical directory and file identities without following a
+     * symbolic link. A snapshot is compared against the opened stream and
+     * a fresh snapshot before any bytes are released.
+     *
+     * @return array<string, array>|null
+     */
+    private function snapshot(string $anchor, string $root, string $path): ?array
     {
         clearstatcache(true);
-        $root = rtrim($root, '/\\');
+        $normalize = ProductionPrivateStorageConfiguration::normalizePath(...);
+        $anchor = rtrim($anchor, '/\\');
 
-        if ($root === '' || @is_link($root) || ! @is_dir($root)) {
+        if ($anchor === '' || $root === '' || preg_match('/[\x00-\x1f\x7f\\\\:]/', $path)) {
             return null;
+        }
+
+        $directories = [$root];
+        $current = $root;
+
+        while ($normalize($current) !== $normalize($anchor)) {
+            $parent = dirname($current);
+
+            if ($parent === $current || ! str_starts_with($normalize($current), $normalize($anchor).'/')) {
+                return null;
+            }
+
+            $directories[] = $parent;
+            $current = $parent;
+        }
+
+        $identities = [];
+
+        foreach (array_reverse($directories) as $directory) {
+            $metadata = @lstat($directory);
+
+            if ($metadata === false || ($metadata['mode'] & 0170000) !== 0040000) {
+                return null;
+            }
+
+            $identities[$directory] = $this->identity($metadata);
         }
 
         $base = @realpath($root);
 
-        if ($base === false || str_contains($path, '\\') || str_contains($path, "\0")) {
+        if ($base === false) {
             return null;
         }
 
+        $segments = explode('/', $path);
+        $last = count($segments) - 1;
         $absolute = $root;
 
-        foreach (explode('/', $path) as $segment) {
-            if (in_array($segment, ['', '.', '..'], true)) {
+        foreach ($segments as $index => $segment) {
+            if (in_array($segment, ['', '.', '..'], true)
+                || (DIRECTORY_SEPARATOR === '\\' && rtrim($segment, '. ') !== $segment)) {
                 return null;
             }
 
             $absolute .= DIRECTORY_SEPARATOR.$segment;
+            $metadata = @lstat($absolute);
+            $expectedType = $index === $last ? 0100000 : 0040000;
 
-            if (@is_link($absolute)) {
+            if ($metadata === false || ($metadata['mode'] & 0170000) !== $expectedType
+                || ($index === $last && $metadata['nlink'] !== 1)) {
                 return null;
             }
+
+            $identities[$absolute] = $this->identity($metadata);
         }
 
         $resolved = @realpath($absolute);
 
-        if ($resolved === false || ! @is_file($absolute)
-            || ! str_starts_with(ProductionPrivateStorageConfiguration::normalizePath($resolved), ProductionPrivateStorageConfiguration::normalizePath($base).'/')) {
+        if ($resolved === false || ! str_starts_with($normalize($resolved), $normalize($base).'/')) {
             return null;
         }
 
-        return $absolute;
+        return $identities;
     }
 
-    private function sameFile(array $expected, array|false $actual): bool
+    private function identity(array $metadata): array
     {
-        return is_array($actual)
-            && $expected['dev'] === $actual['dev']
-            && $expected['ino'] === $actual['ino']
-            && ($actual['mode'] & 0170000) === 0100000;
+        $identity = [
+            'dev' => $metadata['dev'],
+            'ino' => $metadata['ino'],
+            'mode' => $metadata['mode'],
+        ];
+
+        if (($metadata['mode'] & 0170000) === 0100000) {
+            $identity['nlink'] = $metadata['nlink'];
+            $identity['size'] = $metadata['size'];
+            $identity['mtime'] = $metadata['mtime'];
+            $identity['ctime'] = $metadata['ctime'];
+        }
+
+        return $identity;
     }
 
     private function unavailable(): never

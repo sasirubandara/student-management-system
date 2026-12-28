@@ -193,7 +193,7 @@ class ReportExportRequestController extends Controller
 
             return $response;
         } catch (Throwable $exception) {
-            fclose($stream);
+            PrivateFileAccess::close($stream);
 
             throw $exception;
         }

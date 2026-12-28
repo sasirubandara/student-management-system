@@ -67,17 +67,24 @@ class StudentDocumentController extends Controller
         $stream = app(PrivateFileAccess::class)->open('student_documents', $document->file_path);
 
         // Force download instead of displaying the file in the browser.
-        return response()->streamDownload(
-            static fn () => PrivateFileAccess::send($stream),
-            StudentDocumentFilename::sanitize(
-                $document->original_name
-            ),
-            [
-                'Content-Type' => 'application/octet-stream',
-                'Cache-Control' => 'private, no-store',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
-        );
+        try {
+            return response()->streamDownload(
+                static fn () => PrivateFileAccess::send($stream),
+                StudentDocumentFilename::sanitize(
+                    $document->original_name
+                ),
+                [
+                    'Content-Type' => 'application/octet-stream',
+                    'Content-Length' => (string) fstat($stream)['size'],
+                    'Cache-Control' => 'private, no-store',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]
+            );
+        } catch (Throwable $exception) {
+            PrivateFileAccess::close($stream);
+
+            throw $exception;
+        }
     }
 
     /**
