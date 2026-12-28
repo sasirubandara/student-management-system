@@ -1,10 +1,15 @@
 <?php
 
+use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 beforeEach(function (): void {
@@ -314,4 +319,144 @@ it('preserves native prebuilt exception responses outside production', function 
     $this->getJson(productionExceptionUrl('/api/v1/exception-probe'))
         ->assertStatus(503)
         ->assertExactJson(['message' => 'development-response-marker']);
+});
+
+class ProductionRenderableExceptionProbe extends RuntimeException
+{
+    public function render(Request $request): Response
+    {
+        return response()->json(['message' => 'private-renderer-marker'], 503, ['X-Private-Debug' => 'private-renderer-header-marker']);
+    }
+}
+
+class ProductionResponsableExceptionProbe extends RuntimeException implements Responsable
+{
+    public function toResponse($request)
+    {
+        return response()->json(['message' => 'private-responsable-marker'], 503);
+    }
+}
+
+class ProductionValidationRendererProbe extends ValidationException
+{
+    public function render(Request $request): Response
+    {
+        return response()->json(['message' => 'private-validation-renderer-marker', 'trace' => ['private-validation-trace-marker']], 422, ['X-Private-Debug' => 'private-validation-header-marker']);
+    }
+}
+
+it('sanitizes independently rendered and responsable exceptions', function (string $type): void {
+    Route::get('/api/v1/exception-probe', function () use ($type): never {
+        throw $type === 'render' ? new ProductionRenderableExceptionProbe : new ProductionResponsableExceptionProbe;
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 503, 'private-renderer-marker', 'private-responsable-marker');
+    $response->assertHeaderMissing('X-Private-Debug');
+    expect(array_keys($response->json()))->toBe(['message']);
+    expectPrivateExceptionCache($response);
+})->with(['render', 'responsable']);
+
+it('rebuilds a custom validation renderer from the actual validator contract', function (): void {
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new ProductionValidationRendererProbe(Validator::make([], ['email' => ['required', 'email']]));
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 422, 'private-validation-renderer-marker', 'private-validation-trace-marker');
+    $response->assertJsonValidationErrors(['email'])
+        ->assertHeaderMissing('X-Private-Debug');
+    expect(array_keys($response->json()))->toBe(['message', 'errors']);
+    expectPrivateExceptionCache($response);
+});
+
+it('does not invoke a streamed exception response callback while sanitizing the response', function (): void {
+    $executed = false;
+
+    Route::get('/api/v1/exception-probe', function () use (&$executed): never {
+        throw new HttpResponseException(new StreamedResponse(function () use (&$executed): void {
+            $executed = true;
+            echo 'private-stream-marker';
+        }, 503, ['Content-Type' => 'text/plain']));
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 503, 'private-stream-marker');
+    expect($executed)->toBeFalse()
+        ->and($response->json())->toBe(['message' => 'Service Unavailable']);
+    expectPrivateExceptionCache($response);
+});
+
+it('removes malformed or irrelevant values from protocol response headers', function (int $status, string $header, string $value): void {
+    Route::get('/api/v1/exception-probe', function () use ($status, $header, $value): never {
+        throw new HttpException($status, 'private-protocol-exception-marker', null, [$header => $value]);
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, $status, 'private-protocol-exception-marker');
+    $response->assertHeaderMissing($header);
+    expectPrivateExceptionCache($response);
+})->with([
+    'retry after' => [503, 'Retry-After', 'private-retry-marker'],
+    'irrelevant retry after' => [500, 'Retry-After', '60'],
+    'rate limit' => [429, 'X-RateLimit-Remaining', 'private-quota-marker'],
+    'invalid allow' => [405, 'Allow', 'GET, private-method-marker'],
+    'invalid range' => [416, 'Content-Range', 'private-range-marker'],
+    'irrelevant challenge' => [500, 'WWW-Authenticate', 'Bearer realm="application"'],
+    'invalid challenge' => [401, 'WWW-Authenticate', 'private-challenge-marker'],
+    'invalid upgrade' => [426, 'Upgrade', 'private-upgrade-marker'],
+]);
+
+it('preserves well-formed protocol response headers', function (int $status, string $header, string $value): void {
+    Route::get('/api/v1/exception-probe', function () use ($status, $header, $value): never {
+        throw new HttpException($status, 'private-protocol-marker', null, [$header => $value]);
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, $status, 'private-protocol-marker');
+    $response->assertHeader($header, $value);
+    expectPrivateExceptionCache($response);
+})->with([
+    'retry date' => [503, 'Retry-After', 'Wed, 01 Jan 2031 00:00:00 GMT'],
+    'quota' => [429, 'X-RateLimit-Remaining', '0'],
+    'range' => [416, 'Content-Range', 'bytes */1000'],
+    'upgrade' => [426, 'Upgrade', 'websocket'],
+]);
+
+it('returns no exception body for matched and unmatched HEAD requests', function (bool $matched): void {
+    Route::get('/exception-probe', function (): never {
+        throw new RuntimeException('private-head-marker');
+    });
+
+    $response = $this->head(productionExceptionUrl($matched ? '/exception-probe' : '/missing-exception-probe'));
+
+    expectConfidentialException($response, $matched ? 500 : 404, 'private-head-marker');
+    expect($response->getContent())->toBe('');
+    expectPrivateExceptionCache($response);
+})->with([true, false]);
+
+it('uses a JSON exception representation at the API root even without an accept header', function (): void {
+    $response = $this->get(productionExceptionUrl('/api'));
+
+    expectConfidentialException($response, 404);
+    $response->assertHeader('Content-Type', 'application/json')
+        ->assertJsonStructure(['message']);
+    expectPrivateExceptionCache($response);
+});
+
+it('uses a JSON exception representation for non-API requests that explicitly accept JSON', function (): void {
+    Route::get('/exception-probe', function (): never {
+        throw new RuntimeException('private-json-negotiation-marker');
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/exception-probe'));
+
+    expectConfidentialException($response, 500, 'private-json-negotiation-marker');
+    $response->assertExactJson(['message' => 'Server Error']);
+    expectPrivateExceptionCache($response);
 });

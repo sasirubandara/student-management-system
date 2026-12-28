@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Closure;
+use DateTimeImmutable;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -15,21 +16,6 @@ use Throwable;
 
 class ProductionExceptionResponse
 {
-    private const PROTOCOL_HEADERS = [
-        'allow',
-        'retry-after',
-        'www-authenticate',
-        'proxy-authenticate',
-        'content-range',
-        'upgrade',
-        'x-ratelimit-limit',
-        'x-ratelimit-remaining',
-        'x-ratelimit-reset',
-        'ratelimit-limit',
-        'ratelimit-remaining',
-        'ratelimit-reset',
-    ];
-
     public function __construct(private readonly Repository $config) {}
 
     /**
@@ -69,9 +55,18 @@ class ProductionExceptionResponse
 
         $status = $response->getStatusCode();
 
-        if ($status >= 400 && $status < 600
-            && ! ($exception instanceof ValidationException && $exception->response === null && $status === 422)) {
-            $response = $this->error($request, $status, $response->headers->all());
+        if ($status >= 400 && $status < 600) {
+            $response = $exception instanceof ValidationException && $exception->response === null
+                && $status === 422 && $this->expectsJson($request)
+                ? new JsonResponse([
+                    'message' => $exception->getMessage(),
+                    'errors' => $exception->errors(),
+                ], $status, $this->protocolHeaders($status, $response->headers->all()))
+                : $this->error($request, $status, $response->headers->all());
+
+            if ($request->isMethod('HEAD')) {
+                $response->setContent('');
+            }
         }
 
         $response->headers->set('Cache-Control', 'private, no-store');
@@ -97,6 +92,11 @@ class ProductionExceptionResponse
         }
     }
 
+    public function expectsJson(Request $request): bool
+    {
+        return $request->is('api', 'api/*') || $request->expectsJson();
+    }
+
     private function isProduction(): bool
     {
         return $this->config->get('app.env') === 'production';
@@ -114,10 +114,10 @@ class ProductionExceptionResponse
         // Rebuild instead of mutating a potentially streamed or pre-rendered
         // response. Discard debug, representation and cache metadata; preserve
         // only explicitly recognized protocol and quota headers.
-        $headers = array_intersect_key(array_change_key_case($headers), array_flip(self::PROTOCOL_HEADERS));
+        $headers = $this->protocolHeaders($status, $headers);
         $headers['Cache-Control'] = 'private, no-store';
 
-        if ($request->is('api/*') || $request->expectsJson()) {
+        if ($this->expectsJson($request)) {
             return new JsonResponse(['message' => $message], $status, $headers);
         }
 
@@ -131,5 +131,69 @@ class ProductionExceptionResponse
             $status,
             $headers,
         );
+    }
+
+    /**
+     * Preserve only relevant protocol headers with predictable value shapes.
+     * Authentication challenge parameters remain intentional application data.
+     */
+    private function protocolHeaders(int $status, array $headers): array
+    {
+        $safe = [];
+
+        foreach (array_change_key_case($headers) as $name => $values) {
+            $values = is_array($values) ? $values : [$values];
+
+            if ($values === [] || (count($values) !== 1 && ! in_array($name, ['allow', 'www-authenticate', 'proxy-authenticate', 'upgrade'], true))) {
+                continue;
+            }
+
+            $validated = [];
+
+            foreach ($values as $value) {
+                $value = is_int($value) ? (string) $value : $value;
+
+                if (! is_string($value) || preg_match('/[\x00-\x1f\x7f]/', $value) !== 0 || ! $this->validProtocolValue($status, $name, $value)) {
+                    continue 2;
+                }
+
+                $validated[] = $value;
+            }
+
+            $safe[$name] = $validated;
+        }
+
+        return $safe;
+    }
+
+    private function validProtocolValue(int $status, string $name, string $value): bool
+    {
+        return match ($name) {
+            'allow' => $status === 405 && preg_match('/\A(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)(?: *, *(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE))*\z/', $value) === 1,
+            'retry-after' => in_array($status, [413, 429, 503], true) && $this->validRetryAfter($value),
+            'www-authenticate' => $status === 401 && $this->validChallenge($value),
+            'proxy-authenticate' => $status === 407 && $this->validChallenge($value),
+            'content-range' => $status === 416 && preg_match('~\Abytes (?:[0-9]+-[0-9]+/(?:[0-9]+|\*)|\*/[0-9]+)\z~', $value) === 1,
+            'upgrade' => $status === 426 && preg_match('~\A(?:websocket|h2c|h2|HTTP/[123](?:\.[01])?)(?: *, *(?:websocket|h2c|h2|HTTP/[123](?:\.[01])?))*\z~i', $value) === 1,
+            'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset',
+            'ratelimit-limit', 'ratelimit-remaining', 'ratelimit-reset' => preg_match('/\A[0-9]{1,20}\z/', $value) === 1,
+            default => false,
+        };
+    }
+
+    private function validRetryAfter(string $value): bool
+    {
+        if (preg_match('/\A[0-9]{1,20}\z/', $value) === 1) {
+            return true;
+        }
+
+        $date = DateTimeImmutable::createFromFormat(DATE_RFC7231, $value);
+
+        return $date !== false && $date->format(DATE_RFC7231) === $value;
+    }
+
+    private function validChallenge(string $value): bool
+    {
+        return preg_match('/\A(?:Basic|Bearer|Digest|Negotiate)(?: +[^\x00-\x1f\x7f]+)?\z/i', $value) === 1;
     }
 }
