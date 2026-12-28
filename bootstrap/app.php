@@ -9,6 +9,7 @@ use App\Http\Middleware\EnsureProductionSessionPolicy;
 use App\Http\Middleware\EnsureUserHasSupportedRole;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\SecurityHeaders;
+use App\Services\ProductionExceptionResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -44,8 +45,14 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
 
-        $exceptions->respond(
-            fn (Response $response) => app(SecurityHeaders::class)
-                ->apply(request(), $response)
+        $exceptions->render(
+            fn (Throwable $exception, Request $request) => app(ProductionExceptionResponse::class)
+                ->render($exception, $request)
         );
+
+        $exceptions->respond(function (Response $response, Throwable $exception, Request $request): Response {
+            $response = app(ProductionExceptionResponse::class)->finalize($response, $exception, $request);
+
+            return app(SecurityHeaders::class)->apply($request, $response);
+        });
     })->create();

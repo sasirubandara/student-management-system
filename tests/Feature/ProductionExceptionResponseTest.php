@@ -219,3 +219,55 @@ it('does not change successful public response bodies or caching contracts', fun
     expect($response->headers->hasCacheControlDirective('public'))->toBeTrue()
         ->and($response->headers->hasCacheControlDirective('no-store'))->toBeFalse();
 });
+
+it('discards unrelated exception response headers but preserves recognized protocol headers', function (): void {
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new HttpResponseException(response()->json(['message' => 'private-response-marker'], 503, [
+            'Retry-After' => '90',
+            'X-Private-Debug' => 'private-header-marker',
+            'ETag' => '"private-etag-marker"',
+            'Content-Disposition' => 'attachment; filename=private-filename-marker.pdf',
+            'Location' => 'https://exception-verification.example.test/private-location-marker',
+        ]));
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 503, 'private-response-marker');
+    $response->assertHeader('Retry-After', '90')
+        ->assertHeaderMissing('X-Private-Debug')
+        ->assertHeaderMissing('ETag')
+        ->assertHeaderMissing('Content-Disposition')
+        ->assertHeaderMissing('Location');
+    expectPrivateExceptionCache($response);
+});
+
+it('retains the challenge header rather than the exception message on authentication protocol errors', function (): void {
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new HttpException(401, 'private-challenge-marker', null, ['WWW-Authenticate' => 'Bearer realm="application"']);
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 401, 'private-challenge-marker');
+    $response->assertHeader('WWW-Authenticate', 'Bearer realm="application"');
+    expectPrivateExceptionCache($response);
+});
+
+it('does not mutate the configured debug setting while producing a confidential exception response', function (): void {
+    config(['app.debug' => true]);
+
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new RuntimeException('private-lifecycle-marker');
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+    expectConfidentialException($response, 500, 'private-lifecycle-marker');
+    expect(config('app.debug'))->toBeTrue();
+
+    config(['app.env' => 'local']);
+
+    $this->getJson(productionExceptionUrl('/api/v1/exception-probe'))
+        ->assertStatus(500)
+        ->assertJsonPath('message', 'private-lifecycle-marker');
+});
