@@ -11,6 +11,13 @@ require __DIR__.'/../../../vendor/autoload.php';
 $app = require __DIR__.'/../../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
+// Laravel's CLI exception handler can render an unhandled exception without
+// setting a failing process exit code. This standalone CI harness must fail.
+set_exception_handler(static function (Throwable $exception): void {
+    fwrite(STDERR, 'Isolated MySQL capture fixture failed.'.PHP_EOL);
+    exit(1);
+});
+
 function verifyBackupFixture(bool $condition, string $label): void
 {
     if (! $condition) {
@@ -25,6 +32,11 @@ if (getenv('CI') !== 'true' || getenv('RUN_MYSQL_BACKUP_INTEGRATION') !== '1'
     || config('database.default') !== 'mysql'
     || config('database.connections.mysql.host') !== '127.0.0.1'
     || config('database.connections.mysql.database') !== 'backup_integration_ci') {
+    exit(1);
+}
+
+if (! class_exists(BackupMysqlCapture::class)) {
+    fwrite(STDERR, 'MySQL capture service is not implemented.'.PHP_EOL);
     exit(1);
 }
 
