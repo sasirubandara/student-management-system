@@ -616,16 +616,39 @@ jobs:
           APP_ENV=testing APP_DEBUG=true php artisan security:verify-deployment --no-interaction
           echo 'Cached production release verification passed.'
 
+          # A missing event-cache artifact must fail even with safe settings.
+          if release_output="$(APP_EVENTS_CACHE="$cache_dir/missing-events.php" APP_ENV=testing \
+            php artisan security:verify-deployment --no-interaction 2>&1)"; then
+            echo 'Expected incomplete production release verification to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'EVENT_CACHE' <<< "$release_output"
+          test ! -e "$cache_dir/missing-events.php"
+          if [[ "$release_output" == *"$cache_dir"* || "$release_output" == *synthetic-ci-db-password* ]]; then
+            echo 'Release verification disclosed confidential configuration.'
+            exit 1
+          fi
+          echo 'Incomplete cached release verification passed.'
+
           # Exercise actual migrations exclusively against a new disposable
           # SQLite database, without using the synthetic MySQL release profile.
           migration_db="$cache_dir/migration.sqlite"
           touch "$migration_db"
           APP_ENV=testing APP_CONFIG_CACHE="$cache_dir/migration-config.php" \
+            APP_ROUTES_CACHE="$cache_dir/migration-routes.php" APP_EVENTS_CACHE="$cache_dir/migration-events.php" \
             DB_CONNECTION=sqlite DB_DATABASE="$migration_db" CACHE_STORE=array \
             SESSION_DRIVER=array QUEUE_CONNECTION=sync php artisan migrate --force --no-interaction
-          APP_ENV=testing APP_CONFIG_CACHE="$cache_dir/migration-config.php" \
+          migration_status="$(APP_ENV=testing APP_CONFIG_CACHE="$cache_dir/migration-config.php" \
+            APP_ROUTES_CACHE="$cache_dir/migration-routes.php" APP_EVENTS_CACHE="$cache_dir/migration-events.php" \
             DB_CONNECTION=sqlite DB_DATABASE="$migration_db" CACHE_STORE=array \
-            SESSION_DRIVER=array QUEUE_CONNECTION=sync php artisan migrate:status --no-interaction
+            SESSION_DRIVER=array QUEUE_CONNECTION=sync php artisan migrate:status --no-interaction --no-ansi)"
+          if grep -Fq 'Pending' <<< "$migration_status"; then
+            echo 'The disposable database has pending migrations.'
+            exit 1
+          fi
           echo 'Isolated release migration verification passed.'
 
       - name: Run Pest tests

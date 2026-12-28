@@ -251,3 +251,66 @@ it('still rejects empty stylesheet artifacts', function (): void {
 
     expect($status)->toBe(1)->and($output)->toContain('VITE_MANIFEST');
 });
+
+it('accepts valid dynamic imports and local font assets', function (): void {
+    File::put($this->releasePublic.'/build/assets/font-abc.woff2', 'synthetic font fixture');
+    $this->releaseManifest['resources/js/app.js']['dynamicImports'] = ['_shared.js'];
+    $this->releaseManifest['resources/css/app.css']['assets'] = ['assets/font-abc.woff2'];
+    writeReleaseManifest($this->releasePublic, $this->releaseManifest);
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(0)->and($output)->toContain('Deployment verification passed.');
+});
+
+it('rejects malformed manifest reference lists without echoing their values', function (string $field, mixed $value): void {
+    $this->releaseManifest['resources/js/app.js'][$field] = $value;
+    writeReleaseManifest($this->releasePublic, $this->releaseManifest);
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('VITE_MANIFEST')
+        ->not->toContain('private-reference-marker');
+})->with([
+    ['css', 'private-reference-marker'],
+    ['assets', ['private-reference-marker' => 'assets/app-Ab12.css']],
+    ['imports', [false]],
+    ['dynamicImports', ['private-reference-marker']],
+    ['assets', ['assets/private-reference-marker.woff2']],
+]);
+
+it('rejects entrypoints whose entry flag or asset extension does not match the release contract', function (string $shape): void {
+    if ($shape === 'invalid flag') {
+        $this->releaseManifest['resources/js/app.js']['isEntry'] = 'true';
+    } else {
+        $this->releaseManifest['resources/js/app.js']['file'] = 'assets/app-Ab12.css';
+    }
+
+    writeReleaseManifest($this->releasePublic, $this->releaseManifest);
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(1)->and($output)->toContain('VITE_MANIFEST');
+})->with(['invalid flag', 'wrong extension']);
+
+it('contains unexpected artifact inspection failures with a fixed confidential diagnostic', function (): void {
+    $validator = Mockery::mock(DeploymentArtifactValidator::class);
+    $validator->shouldReceive('violations')->once()->andThrow(new RuntimeException('private-release-inspection-marker'));
+    app()->instance(DeploymentArtifactValidator::class, $validator);
+
+    $status = ProductionPreflightFixture::withConfiguration(fn (): int => Artisan::call('security:verify-deployment'));
+
+    expect($status)->toBe(1)
+        ->and(Artisan::output())->toContain('DEPLOYMENT_ARTIFACTS')
+        ->not->toContain('private-release-inspection-marker', $this->releaseRoot);
+});
+
+it('collects configuration and artifact failures together', function (): void {
+    config(['app.debug' => true]);
+    File::delete($this->releaseRoot.'/cache/events.php');
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(1)->and($output)->toContain('APP_DEBUG', 'EVENT_CACHE');
+});

@@ -9,7 +9,10 @@ class DeploymentArtifactValidator
 {
     private const MAX_MANIFEST_BYTES = 1048576;
 
-    private const REQUIRED_ENTRIES = ['resources/css/app.css', 'resources/js/app.js'];
+    private const REQUIRED_ENTRIES = [
+        'resources/css/app.css' => '.css',
+        'resources/js/app.js' => '.js',
+    ];
 
     public function __construct(private readonly Application $app) {}
 
@@ -82,47 +85,19 @@ class DeploymentArtifactValidator
                 return false;
             }
 
-            foreach (self::REQUIRED_ENTRIES as $entry) {
-                if (($manifest[$entry]['isEntry'] ?? null) !== true) {
+            foreach (self::REQUIRED_ENTRIES as $entry => $extension) {
+                $chunk = $manifest[$entry] ?? null;
+                $file = is_array($chunk) ? ($chunk['file'] ?? null) : null;
+
+                if (! is_array($chunk) || ($chunk['isEntry'] ?? null) !== true
+                    || ! is_string($file) || ! str_ends_with($file, $extension)) {
                     return false;
                 }
             }
 
             foreach ($manifest as $key => $chunk) {
-                if (! is_string($key) || ! is_array($chunk) || ! $this->validAsset($root, $chunk['file'] ?? null)) {
+                if (! is_string($key) || ! is_array($chunk) || ! $this->validChunk($root, $chunk, $manifest)) {
                     return false;
-                }
-
-                foreach (['css', 'assets'] as $field) {
-                    if (! array_key_exists($field, $chunk)) {
-                        continue;
-                    }
-
-                    if (! is_array($chunk[$field]) || ! array_is_list($chunk[$field])) {
-                        return false;
-                    }
-
-                    foreach ($chunk[$field] as $asset) {
-                        if (! $this->validAsset($root, $asset)) {
-                            return false;
-                        }
-                    }
-                }
-
-                foreach (['imports', 'dynamicImports'] as $field) {
-                    if (! array_key_exists($field, $chunk)) {
-                        continue;
-                    }
-
-                    if (! is_array($chunk[$field]) || ! array_is_list($chunk[$field])) {
-                        return false;
-                    }
-
-                    foreach ($chunk[$field] as $dependency) {
-                        if (! is_string($dependency) || ! array_key_exists($dependency, $manifest)) {
-                            return false;
-                        }
-                    }
                 }
             }
 
@@ -131,6 +106,37 @@ class DeploymentArtifactValidator
             // Manifest bytes, paths and parser diagnostics are not output.
             return false;
         }
+    }
+
+    private function validChunk(string $root, array $chunk, array $manifest): bool
+    {
+        if (! $this->validAsset($root, $chunk['file'] ?? null)) {
+            return false;
+        }
+
+        foreach (['css', 'assets', 'imports', 'dynamicImports'] as $field) {
+            if (! array_key_exists($field, $chunk)) {
+                continue;
+            }
+
+            $references = $chunk[$field];
+
+            if (! is_array($references) || ! array_is_list($references)) {
+                return false;
+            }
+
+            foreach ($references as $reference) {
+                $valid = in_array($field, ['css', 'assets'], true)
+                    ? $this->validAsset($root, $reference)
+                    : is_string($reference) && array_key_exists($reference, $manifest);
+
+                if (! $valid) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function validAsset(string $root, mixed $relative): bool
@@ -156,10 +162,11 @@ class DeploymentArtifactValidator
 
         $resolved = realpath($path);
 
+        // Vite can legitimately emit an empty JavaScript entry after bundling.
+        $allowEmpty = str_ends_with($relative, '.js') || str_ends_with($relative, '.mjs');
+
         return $resolved !== false
             && str_starts_with($resolved, $root.DIRECTORY_SEPARATOR)
-            // Vite can legitimately emit an empty JavaScript entry when the
-            // application has no remaining script content after bundling.
-            && $this->readableFile($resolved, str_ends_with($relative, '.js') || str_ends_with($relative, '.mjs'));
+            && $this->readableFile($resolved, $allowEmpty);
     }
 }
