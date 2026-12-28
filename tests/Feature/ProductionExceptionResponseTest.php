@@ -1,0 +1,221 @@
+<?php
+
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+beforeEach(function (): void {
+    config([
+        'app.env' => 'production',
+        'app.url' => 'https://exception-verification.example.test',
+        'app.debug' => false,
+        'security.transport.trusted_hosts' => [],
+        'security.transport.trusted_proxies' => [],
+        'security.headers.hsts.enabled' => true,
+        'security.headers.hsts.max_age' => 31536000,
+        'security.headers.hsts.include_subdomains' => false,
+    ]);
+});
+
+function productionExceptionUrl(string $path): string
+{
+    return 'https://exception-verification.example.test'.$path;
+}
+
+function expectConfidentialException(TestResponse $response, int $status, string ...$markers): void
+{
+    $response->assertStatus($status)
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Frame-Options', 'DENY')
+        ->assertHeader('Strict-Transport-Security', 'max-age=31536000');
+
+    foreach ($markers as $marker) {
+        $response->assertDontSee($marker, false);
+    }
+}
+
+function expectPrivateExceptionCache(TestResponse $response): void
+{
+    expect($response->headers->hasCacheControlDirective('private'))->toBeTrue()
+        ->and($response->headers->hasCacheControlDirective('no-store'))->toBeTrue()
+        ->and($response->headers->hasCacheControlDirective('public'))->toBeFalse()
+        ->and($response->headers->hasCacheControlDirective('s-maxage'))->toBeFalse();
+}
+
+it('suppresses exception details in production JSON even if debug is mistakenly enabled', function (string $type, bool $debug): void {
+    config(['app.debug' => $debug]);
+
+    Route::get('/api/v1/exception-probe', function () use ($type): never {
+        throw match ($type) {
+            'database' => new QueryException('private-connection-marker', 'select * from private_table_marker where email = ?', ['private-binding-marker'], new PDOException('private-driver-marker')),
+            'nested' => new RuntimeException('private-exception-marker', 0, new RuntimeException('private-previous-marker')),
+            default => new RuntimeException('private-exception-marker'),
+        };
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe?token=private-query-marker'));
+
+    expectConfidentialException($response, 500, 'private-exception-marker', 'private-previous-marker', 'private-table-marker', 'private_table_marker', 'private-connection-marker', 'private-binding-marker', 'private-driver-marker', 'private-query-marker');
+
+    expect(array_keys($response->json()))->toBe(['message']);
+    expectPrivateExceptionCache($response);
+})->with(['runtime', 'nested', 'database'])->with([true, false]);
+
+it('renders a confidential HTML server error rather than a debug exception page in production', function (bool $debug): void {
+    config(['app.debug' => $debug]);
+
+    Route::get('/exception-probe', function (): never {
+        throw new RuntimeException('private-html-exception-marker', 0, new RuntimeException('private-html-previous-marker'));
+    });
+
+    $response = $this->get(productionExceptionUrl('/exception-probe?credential=private-html-query-marker'));
+
+    expectConfidentialException($response, 500, 'private-html-exception-marker', 'private-html-previous-marker', 'private-html-query-marker');
+    expect($response->headers->get('Content-Type'))->toStartWith('text/html');
+})->with([true, false]);
+
+it('does not expose arbitrary HTTP exception messages in production JSON', function (int $status): void {
+    Route::get('/api/v1/exception-probe', function () use ($status): never {
+        throw new HttpException($status, 'private-http-exception-marker');
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, $status, 'private-http-exception-marker');
+    expect(array_keys($response->json()))->toBe(['message']);
+    expectPrivateExceptionCache($response);
+})->with([400, 403, 404, 409, 500, 503]);
+
+it('does not expose arbitrary HTTP exception messages in production HTML', function (int $status): void {
+    Route::get('/exception-probe', function () use ($status): never {
+        throw new HttpException($status, 'private-html-http-marker');
+    });
+
+    $response = $this->get(productionExceptionUrl('/exception-probe'));
+
+    expectConfidentialException($response, $status, 'private-html-http-marker');
+    expect($response->headers->get('Content-Type'))->toStartWith('text/html');
+})->with([403, 404, 503]);
+
+it('keeps JSON routing errors confidential even when a sensitive string occurs in the unmatched route', function (): void {
+    $response = $this->get(productionExceptionUrl('/api/v1/private-unmatched-route-marker'));
+
+    expectConfidentialException($response, 404, 'private-unmatched-route-marker');
+    expect($response->headers->get('Content-Type'))->toStartWith('application/json');
+    expect(array_keys($response->json()))->toBe(['message']);
+    expectPrivateExceptionCache($response);
+});
+
+it('sanitizes prebuilt server exception responses and removes unsafe cache directives', function (): void {
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new HttpResponseException(response()->json([
+            'message' => 'private-prebuilt-exception-marker',
+            'trace' => ['private-prebuilt-trace-marker'],
+        ], 503, [
+            'Cache-Control' => 'public, max-age=3600, s-maxage=3600',
+            'Retry-After' => '120',
+        ]));
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 503, 'private-prebuilt-exception-marker', 'private-prebuilt-trace-marker');
+    $response->assertHeader('Retry-After', '120');
+    expect(array_keys($response->json()))->toBe(['message']);
+    expectPrivateExceptionCache($response);
+});
+
+it('prevents caching of production routing and server exceptions outside API v1', function (string $type): void {
+    Route::get('/exception-probe', function (): never {
+        throw new RuntimeException('private-cache-exception-marker');
+    });
+    Route::get('/exception-method-probe', fn () => response()->noContent());
+
+    $response = match ($type) {
+        'missing' => $this->get(productionExceptionUrl('/missing-exception-probe'))->assertNotFound(),
+        'method' => $this->post(productionExceptionUrl('/exception-method-probe'))->assertStatus(405),
+        default => $this->get(productionExceptionUrl('/exception-probe'))->assertStatus(500),
+    };
+
+    expectPrivateExceptionCache($response);
+})->with(['missing', 'method', 'server']);
+
+it('retains protocol headers while suppressing arbitrary rate limit exception details', function (): void {
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new HttpException(429, 'private-throttle-exception-marker', null, ['Retry-After' => '60']);
+    });
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-probe'));
+
+    expectConfidentialException($response, 429, 'private-throttle-exception-marker');
+    $response->assertHeader('Retry-After', '60');
+    expectPrivateExceptionCache($response);
+});
+
+it('preserves the method allow header for production method errors', function (): void {
+    Route::get('/api/v1/exception-method-probe', fn () => response()->noContent());
+
+    $response = $this->postJson(productionExceptionUrl('/api/v1/exception-method-probe'))
+        ->assertStatus(405);
+
+    expect($response->headers->get('Allow'))->toContain('GET', 'HEAD');
+    expectPrivateExceptionCache($response);
+});
+
+it('preserves JSON field validation errors and their status in production', function (): void {
+    Route::post('/api/v1/exception-validation-probe', function (Request $request) {
+        return $request->validate(['email' => ['required', 'email']]);
+    });
+
+    $response = $this->postJson(productionExceptionUrl('/api/v1/exception-validation-probe'), [])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['email'])
+        ->assertJsonStructure(['message', 'errors' => ['email']]);
+
+    expectPrivateExceptionCache($response);
+});
+
+it('preserves normal unauthenticated API response contracts in production', function (): void {
+    $response = $this->actingAsGuest()
+        ->getJson(productionExceptionUrl('/api/v1/students'))
+        ->assertUnauthorized()
+        ->assertExactJson(['message' => 'Unauthenticated.']);
+
+    expectPrivateExceptionCache($response);
+});
+
+it('does not advertise HSTS on rejected production authorities', function (): void {
+    $response = $this->getJson('https://untrusted-exception.example.test/api/v1/students')
+        ->assertBadRequest()
+        ->assertHeaderMissing('Strict-Transport-Security')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    expectPrivateExceptionCache($response);
+});
+
+it('preserves diagnostic JSON rendering in a nonproduction debug environment', function (): void {
+    config(['app.env' => 'local', 'app.debug' => true]);
+
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new RuntimeException('synthetic-development-diagnostic-marker');
+    });
+
+    $this->getJson(productionExceptionUrl('/api/v1/exception-probe'))
+        ->assertStatus(500)
+        ->assertJsonPath('message', 'synthetic-development-diagnostic-marker')
+        ->assertJsonStructure(['message', 'exception', 'file', 'line', 'trace']);
+});
+
+it('does not change successful public response bodies or caching contracts', function (): void {
+    Route::get('/exception-success-probe', fn () => response('public synthetic content', 200, ['Cache-Control' => 'public, max-age=60']));
+
+    $response = $this->get(productionExceptionUrl('/exception-success-probe'))
+        ->assertOk()
+        ->assertSee('public synthetic content');
+
+    expect($response->headers->hasCacheControlDirective('public'))->toBeTrue()
+        ->and($response->headers->hasCacheControlDirective('no-store'))->toBeFalse();
+});
