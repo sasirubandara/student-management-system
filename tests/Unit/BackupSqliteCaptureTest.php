@@ -113,8 +113,14 @@ it('refuses disabled and non-testing capture without invoking the consumer or cr
 it('rejects a snapshot larger than the configured byte budget and leaves no partial output', function (): void {
     $this->sourceDatabase->exec('INSERT INTO children VALUES (2, 1, zeroblob(2097152))');
 
-    expect(fn () => app(BackupSqliteCapture::class)->withSnapshot(fn () => throw new LogicException('consumer must not run')))
-        ->toThrow(BackupCaptureException::class)
+    $called = false;
+
+    expect(function () use (&$called): void {
+        app(BackupSqliteCapture::class)->withSnapshot(function () use (&$called): void {
+            $called = true;
+        });
+    })->toThrow(BackupCaptureException::class)
+        ->and($called)->toBeFalse()
         ->and(File::directories($this->snapshotFixture.'/backups'))->toBe([])
         ->and($this->sourceDatabase->querySingle('SELECT length(payload) FROM children WHERE id = 2'))->toBe(2097152);
 });
@@ -138,13 +144,54 @@ it('rejects a corrupt synthetic source without exposing its contents or leaving 
     $this->sourceDatabase = null;
     file_put_contents($this->sourcePath, 'private-corrupt-source-marker');
 
+    $called = false;
+
     try {
-        app(BackupSqliteCapture::class)->withSnapshot(fn () => throw new LogicException('consumer must not run'));
+        app(BackupSqliteCapture::class)->withSnapshot(function () use (&$called): void {
+            $called = true;
+        });
         $this->fail('Expected confidential capture failure.');
     } catch (BackupCaptureException $exception) {
         expect($exception->getMessage())->not->toContain('private-corrupt-source-marker', $this->snapshotFixture)
             ->and($exception->getPrevious())->toBeNull();
     }
 
-    expect(File::directories($this->snapshotFixture.'/backups'))->toBe([]);
+    expect($called)->toBeFalse()
+        ->and(File::directories($this->snapshotFixture.'/backups'))->toBe([]);
+});
+
+it('rejects capture when the source is locked and does not leave a partial stage', function (): void {
+    config(['backup.timeout_seconds' => 1]);
+    $this->sourceDatabase->exec('BEGIN EXCLUSIVE');
+    $this->sourceDatabase->exec("INSERT INTO parents VALUES (2, 'uncommitted fixture row')");
+    $called = false;
+
+    try {
+        expect(function () use (&$called): void {
+            app(BackupSqliteCapture::class)->withSnapshot(function () use (&$called): void {
+                $called = true;
+            });
+        })->toThrow(BackupCaptureException::class);
+    } finally {
+        $this->sourceDatabase->exec('ROLLBACK');
+    }
+
+    expect($called)->toBeFalse()
+        ->and(File::directories($this->snapshotFixture.'/backups'))->toBe([])
+        ->and($this->sourceDatabase->querySingle('SELECT COUNT(*) FROM parents'))->toBe(1);
+});
+
+it('removes the managed snapshot but fails closed if an unknown stage entry prevents verified cleanup', function (): void {
+    $stage = null;
+
+    expect(function () use (&$stage): void {
+        app(BackupSqliteCapture::class)->withSnapshot(function (string $path) use (&$stage): void {
+            $stage = dirname($path);
+            file_put_contents($stage.'/aaa-unknown', 'synthetic unrelated content');
+        });
+    })->toThrow(BackupCaptureException::class);
+
+    expect($stage)->not->toBeNull()
+        ->and(is_file($stage.'/snapshot.sqlite'))->toBeFalse()
+        ->and(file_get_contents($stage.'/aaa-unknown'))->toBe('synthetic unrelated content');
 });

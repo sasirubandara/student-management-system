@@ -141,15 +141,23 @@ class BackupSqliteCapture
                 return false;
             }
 
-            foreach (array_diff($entries, ['.', '..']) as $name) {
-                if (! in_array($name, ['snapshot.sqlite', 'snapshot.sqlite-journal', 'snapshot.sqlite-wal', 'snapshot.sqlite-shm'], true)
-                    || $this->identity($stage, 0040000) !== $identity
-                    || ! @unlink($stage.'/'.$name)) {
+            $entries = array_diff($entries, ['.', '..']);
+            $managed = ['snapshot.sqlite', 'snapshot.sqlite-journal', 'snapshot.sqlite-wal', 'snapshot.sqlite-shm'];
+            $complete = array_diff($entries, $managed) === [];
+
+            // Unknown entries must not prevent removal of the known temporary
+            // snapshot. Never recurse into or delete an unrecognized entry.
+            foreach (array_intersect($managed, $entries) as $name) {
+                if ($this->identity($stage, 0040000) !== $identity) {
                     return false;
+                }
+
+                if (! @unlink($stage.'/'.$name)) {
+                    $complete = false;
                 }
             }
 
-            return $this->identity($stage, 0040000) === $identity && @rmdir($stage);
+            return $complete && $this->identity($stage, 0040000) === $identity && @rmdir($stage);
         } catch (Throwable) {
             return false;
         }
