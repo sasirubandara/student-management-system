@@ -6,6 +6,7 @@ use App\Services\BackupMysqlCapture;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Symfony\Component\Process\Process;
 
 require __DIR__.'/../../../vendor/autoload.php';
 
@@ -29,6 +30,119 @@ function verifyBackupFixture(bool $condition, string $label): void
     }
 
     echo 'PASS: '.$label.PHP_EOL;
+}
+
+/**
+ * Restore only the trusted dump emitted by the current isolated capture to
+ * an empty disposable schema with a separate target-only fixture account.
+ */
+function restoreBackupFixture(string $path, string $root): void
+{
+    $password = getenv('BACKUP_RESTORE_FIXTURE_PASSWORD');
+
+    if (getenv('CI') !== 'true' || getenv('RUN_MYSQL_BACKUP_INTEGRATION') !== '1'
+        || config('app.env') !== 'testing' || $password !== 'synthetic_restore_test_password'
+        || dirname(dirname($path)) !== $root || basename($path) !== 'snapshot.sql'
+        || ! is_file($path) || is_link($path) || (fileperms($path) & 0777) !== 0600
+        || ! is_executable('/usr/bin/mysql')) {
+        throw new RuntimeException('Isolated MySQL restore fixture was rejected.');
+    }
+
+    $connection = new PDO(
+        'mysql:host=127.0.0.1;port=3306;dbname=backup_restore_ci;charset=utf8mb4',
+        'backup_restore_ci',
+        $password,
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false],
+    );
+
+    verifyBackupFixture($connection->query('SELECT DATABASE()')->fetchColumn() === 'backup_restore_ci'
+        && (int) $connection->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchColumn() === 0,
+        'Restore target has the explicit disposable identity and is empty.');
+
+    $credentials = $root.'/restore-client-'.bin2hex(random_bytes(16)).'.cnf';
+    $mask = umask(0077);
+
+    try {
+        $options = fopen($credentials, 'x+b');
+    } finally {
+        umask($mask);
+    }
+
+    if (! is_resource($options)) {
+        throw new RuntimeException('Isolated MySQL restore options could not be reserved.');
+    }
+
+    $input = null;
+    $process = null;
+
+    try {
+        $contents = "[client]\nuser=backup_restore_ci\npassword=\"".$password."\"\nhost=127.0.0.1\nport=3306\nprotocol=TCP\nssl-mode=DISABLED\n";
+        verifyBackupFixture(fwrite($options, $contents) === strlen($contents) && fflush($options)
+            && (fileperms($credentials) & 0777) === 0600, 'Restore credentials use owner-only options.');
+        fclose($options);
+        $options = null;
+        $input = fopen($path, 'rb');
+
+        if (! is_resource($input)) {
+            throw new RuntimeException('Isolated MySQL restore input could not be opened.');
+        }
+
+        $environment = array_fill_keys(array_keys(array_merge($_SERVER, $_ENV, getenv())), false);
+        $environment['HOME'] = dirname($path);
+        $environment['PATH'] = '/usr/bin:/bin';
+        $environment['LC_ALL'] = 'C';
+        $environment['MYSQL_TEST_LOGIN_FILE'] = dirname($path).'/.mylogin.cnf';
+
+        $process = new Process([
+            '/usr/bin/mysql',
+            '--defaults-file='.$credentials,
+            '--binary-mode',
+            '--local-infile=0',
+            '--skip-reconnect',
+            '--database=backup_restore_ci',
+        ], dirname($path), $environment, $input, 30);
+        $process->disableOutput();
+
+        verifyBackupFixture($process->run() === 0, 'Trusted synthetic SQL restored to the separate database.');
+    } finally {
+        try {
+            if ($process !== null && $process->isRunning()) {
+                $process->stop(0.0);
+            }
+        } finally {
+            if (is_resource($input)) {
+                fclose($input);
+            }
+
+            if (is_resource($options)) {
+                fclose($options);
+            }
+
+            if (! unlink($credentials)) {
+                throw new RuntimeException('Isolated restore credential cleanup failed.');
+            }
+        }
+    }
+
+    verifyBackupFixture($connection->query('SELECT label FROM backup_fixture_parents WHERE id = 1')->fetchColumn() === 'synthetic-mysql-backup-marker'
+        && $connection->query('SELECT HEX(payload) FROM backup_fixture_children WHERE parent_id = 1')->fetchColumn() === '0011FF',
+        'Restored parent-child history and binary data match the source fixture.');
+
+    try {
+        $connection->exec('INSERT INTO backup_fixture_children VALUES (9, 999, NULL)');
+
+        throw new RuntimeException('Restored target accepted an invalid foreign key.');
+    } catch (PDOException $exception) {
+        verifyBackupFixture($exception->getCode() === '23000', 'Restored target enforces foreign keys.');
+    }
+
+    try {
+        $connection->query('SELECT COUNT(*) FROM backup_integration_ci.backup_fixture_parents');
+
+        throw new RuntimeException('Restore account was able to read the source schema.');
+    } catch (PDOException) {
+        verifyBackupFixture(true, 'Restore account cannot access the source schema.');
+    }
 }
 
 if (getenv('CI') !== 'true' || getenv('RUN_MYSQL_BACKUP_INTEGRATION') !== '1'
@@ -73,6 +187,8 @@ try {
         verifyBackupFixture((fileperms(dirname($path)) & 0777) === 0700, 'Temporary directory is owner-only.');
 
         verifyBackupFixture(scandir(dirname($path)) === ['.', '..', 'snapshot.sql'], 'Credential configuration is removed before consumer invocation.');
+
+        restoreBackupFixture($path, $root);
 
         return file_get_contents($path);
     });

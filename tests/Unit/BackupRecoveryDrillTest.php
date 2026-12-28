@@ -3,6 +3,7 @@
 use App\Services\BackupCaptureException;
 use App\Services\BackupRecoveryDrill;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -203,4 +204,117 @@ it('rejects a locked source and leaves no partial recovery set', function (): vo
     } finally {
         $this->db->exec('ROLLBACK');
     }
+});
+
+it('previews interrupted owned stages and removes only the explicitly confirmed managed files', function (): void {
+    $service = app(BackupRecoveryDrill::class);
+    $stage = 'drill-'.str_repeat('1', 32);
+    $directory = $this->fixture.'/backups/'.$stage;
+    mkdir($directory, 0700);
+    file_put_contents($directory.'/artifact', 'partial synthetic bytes');
+    chmod($directory.'/artifact', 0600);
+    file_put_contents($this->fixture.'/backups/unmanaged.txt', 'leave untouched');
+
+    expect($service->interruptedPreview($this->fixture))->toBe([$stage])
+        ->and(is_file($directory.'/artifact'))->toBeTrue();
+    expect(fn () => $service->create($this->fixture))->toThrow(BackupCaptureException::class);
+    expect(fn () => $service->recoverInterrupted($this->fixture, []))->toThrow(BackupCaptureException::class);
+    expect($service->recoverInterrupted($this->fixture, [$stage]))->toBe([$stage])
+        ->and(is_dir($directory))->toBeFalse()
+        ->and(file_get_contents($this->fixture.'/backups/unmanaged.txt'))->toBe('leave untouched');
+});
+
+it('refuses unknown or aliased interrupted stage entries without deleting them', function (): void {
+    $service = app(BackupRecoveryDrill::class);
+    $stage = 'drill-'.str_repeat('2', 32);
+    $directory = $this->fixture.'/backups/'.$stage;
+    mkdir($directory, 0700);
+    symlink($this->document, $directory.'/artifact');
+
+    expect(fn () => $service->interruptedPreview($this->fixture))->toThrow(BackupCaptureException::class)
+        ->and(is_link($directory.'/artifact'))->toBeTrue()
+        ->and(file_get_contents($this->document))->toBe('synthetic document bytes');
+});
+
+it('isolates operational logging failure and never emits confidential diagnostic context', function (): void {
+    Log::shouldReceive('info')
+        ->once()->with('Isolated recovery operation completed.', ['operation' => 'create'])
+        ->andThrow(new RuntimeException('synthetic logger unavailable'));
+    Log::shouldReceive('warning')
+        ->once()->with('Isolated recovery operation rejected.', ['operation' => 'restore'])
+        ->andThrow(new RuntimeException('synthetic logger unavailable'));
+
+    $service = app(BackupRecoveryDrill::class);
+    $id = $service->create($this->fixture);
+    expect(is_file($this->fixture.'/backups/'.$id.'.smsbackup'))->toBeTrue();
+
+    expect(fn () => $service->withRestored($this->fixture, '../unsafe', static fn () => true))
+        ->toThrow(BackupCaptureException::class);
+});
+
+it('exposes only an explicit testing-only CLI drill and rejects production execution', function (): void {
+    $this->artisan('backup:drill', ['fixture' => $this->fixture, 'action' => 'preview'])
+        ->expectsOutput('No eligible recovery sets.')
+        ->assertSuccessful();
+
+    config(['app.env' => 'production']);
+    $this->artisan('backup:drill', ['fixture' => $this->fixture, 'action' => 'create'])
+        ->expectsOutput('Isolated recovery operation rejected.')
+        ->assertFailed();
+});
+
+it('streams multi-frame documents and rejects a combined payload beyond the configured byte budget', function (): void {
+    $service = app(BackupRecoveryDrill::class);
+    $data = str_repeat('synthetic-chunk-', 10000);
+    file_put_contents($this->document, $data);
+    $this->db->exec('UPDATE student_documents SET file_size = '.strlen($data));
+    $id = $service->create($this->fixture);
+
+    expect($service->withRestored($this->fixture, $id, fn (string $database, array $documents): string => hash_file('sha256', $documents[$this->relative])))
+        ->toBe(hash('sha256', $data));
+
+    file_put_contents($this->document, str_repeat('x', 1048576));
+    $this->db->exec('UPDATE student_documents SET file_size = 1048576');
+    expect(fn () => $service->create($this->fixture))->toThrow(BackupCaptureException::class)
+        ->and(glob($this->fixture.'/backups/*.smsbackup'))->toBe([$this->fixture.'/backups/'.$id.'.smsbackup'])
+        ->and(File::directories($this->fixture.'/backups'))->toBe([]);
+});
+
+it('refuses substituted identifiers and corrupt retention candidates without deleting a valid set', function (): void {
+    $service = app(BackupRecoveryDrill::class);
+    $id = $service->create($this->fixture);
+    $substitute = str_repeat('f', 32);
+    $source = $this->fixture.'/backups/'.$id.'.smsbackup';
+    $alias = $this->fixture.'/backups/'.$substitute.'.smsbackup';
+    copy($source, $alias);
+    chmod($alias, 0600);
+
+    expect(fn () => $service->withRestored($this->fixture, $substitute, static fn () => true))->toThrow(BackupCaptureException::class);
+    expect(fn () => $service->retentionPreview($this->fixture, 1))->toThrow(BackupCaptureException::class)
+        ->and(is_file($source))->toBeTrue()
+        ->and(is_file($alias))->toBeTrue();
+});
+
+it('rejects an authenticated manifest with an invalid document path before releasing any restore output', function (): void {
+    $id = str_repeat('e', 32);
+    $key = base64_decode(substr(config('backup.encryption_key'), 7), true);
+    [$state, $header] = sodium_crypto_secretstream_xchacha20poly1305_init_push($key);
+    $manifest = json_encode([
+        'version' => 1,
+        'id' => $id,
+        'entries' => [
+            ['kind' => 'database', 'path' => '', 'student_id' => 0, 'size' => 1, 'sha256' => str_repeat('0', 64)],
+            ['kind' => 'document', 'path' => '../source.sqlite', 'student_id' => 1, 'size' => 1, 'sha256' => str_repeat('0', 64)],
+        ],
+    ], JSON_THROW_ON_ERROR);
+    $magic = "SMSBACKUP\x01";
+    $ciphertext = sodium_crypto_secretstream_xchacha20poly1305_push($state, $manifest, $magic, SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE);
+    $path = $this->fixture.'/backups/'.$id.'.smsbackup';
+    file_put_contents($path, $magic.$header.pack('N', strlen($ciphertext)).$ciphertext);
+    chmod($path, 0600);
+
+    expect(fn () => app(BackupRecoveryDrill::class)->withRestored($this->fixture, $id, static fn () => true))
+        ->toThrow(BackupCaptureException::class)
+        ->and(File::directories($this->fixture.'/backups'))->toBe([])
+        ->and(is_file($this->fixture.'/source.sqlite'))->toBeTrue();
 });

@@ -50,6 +50,7 @@ jobs:
       DB_USERNAME: backup_ci
       DB_PASSWORD: synthetic_backup_test_password
       DB_URL: ''
+      BACKUP_RESTORE_FIXTURE_PASSWORD: synthetic_restore_test_password
       CACHE_STORE: array
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
@@ -88,5 +89,21 @@ jobs:
           cp .env.example .env
           php artisan key:generate --no-interaction
 
-      - name: Verify isolated MySQL snapshot capture
+      - name: Prepare separate disposable restore schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i "${{ job.services.mysql.id }}" sh -ec '
+            umask 077
+            options=$(mktemp)
+            trap "rm -f \"$options\"" EXIT
+            printf "[client]\nuser=root\npassword=\"%s\"\n" "$MYSQL_ROOT_PASSWORD" > "$options"
+            mysql --defaults-file="$options" --protocol=socket
+          ' <<'SQL'
+          CREATE DATABASE backup_restore_ci CHARACTER SET utf8mb4;
+          CREATE USER 'backup_restore_ci'@'%' IDENTIFIED BY 'synthetic_restore_test_password';
+          GRANT ALL PRIVILEGES ON backup_restore_ci.* TO 'backup_restore_ci'@'%';
+          SQL
+
+      - name: Verify isolated MySQL snapshot capture and restore
         run: php tests/Integration/MySQL/backup-capture.php

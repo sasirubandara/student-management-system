@@ -819,6 +819,12 @@ The production release profile includes environment and encryption-key validatio
 
 See the [Production Deployment Readiness Guide](docs/production-deployment.md) for setup, verification, operational monitoring, backup/restore and rollback requirements. Actual deployment and production infrastructure validation remain separate responsibilities.
 
+### Database Backup and Disaster Recovery (Issue #83)
+
+The application includes an opt-in backup configuration preflight, isolated SQLite and MySQL snapshot verification, and a protected synthetic recovery-set drill. Recovery verifies database integrity, historical relationships and referenced private student-document bytes with authenticated encryption, bounded manifests and fresh disposable restore targets. Fixture retention is preview-first with explicit confirmation and preserves at least one verified recovery set. No production backup or restoration, public artifact download, live scheduler or infrastructure-readiness guarantee is enabled.
+
+See the [Database Backup and Disaster Recovery Guide](docs/backup-recovery.md) for the testing-only CLI, recovery format, verification boundaries and deployment-owner checklist.
+
 ## Role Permissions
 
 The following permissions apply to active accounts with supported roles and remain subject to resource ownership, record status, and business rules.

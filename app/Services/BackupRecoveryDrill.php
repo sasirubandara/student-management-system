@@ -6,6 +6,7 @@ use App\Services\Documents\StudentDocumentPath;
 use Closure;
 use DirectoryIterator;
 use Illuminate\Contracts\Config\Repository;
+use Illuminate\Support\Facades\Log;
 use SQLite3;
 use Throwable;
 
@@ -28,9 +29,11 @@ class BackupRecoveryDrill
 
     public function create(string $fixture): string
     {
-        return $this->withLease($fixture, function (string $root, int $deadline) use ($fixture): string {
+        return $this->withLease($fixture, 'create', function (string $root, int $deadline) use ($fixture): string {
+            $this->require($this->interruptedCandidates($root, $deadline) === []);
+            $this->assertPublicationCapacity($root, $deadline);
             $id = bin2hex(random_bytes(16));
-            $stage = $this->stage($root);
+            $stage = $this->stage($root, $stageIdentity);
             $partial = $stage.'/artifact';
 
             try {
@@ -82,30 +85,31 @@ class BackupRecoveryDrill
                 // its own plaintext cleanup and released the source lock.
                 $this->checkTime($deadline);
                 $target = $root.'/'.$id.'.smsbackup';
+                $this->require($this->directoryIdentity($stage) === $stageIdentity && @scandir($stage) === ['.', '..', 'artifact']);
                 $this->require(@lstat($target) === false && @rename($partial, $target));
 
                 return $id;
             } finally {
-                $this->cleanStage($stage, ['artifact']);
+                $this->cleanStage($stage, ['artifact'], $stageIdentity);
             }
         });
     }
 
     public function withRestored(string $fixture, string $id, Closure $consumer): mixed
     {
-        return $this->withLease($fixture, fn (string $root, int $deadline): mixed => $this->restore($root, $id, $deadline, $consumer));
+        return $this->withLease($fixture, 'restore', fn (string $root, int $deadline): mixed => $this->restore($root, $id, $deadline, $consumer));
     }
 
     /** @return list<string> */
     public function retentionPreview(string $fixture, int $keep): array
     {
-        return $this->withLease($fixture, fn (string $root, int $deadline): array => $this->retentionCandidates($root, $keep, $deadline));
+        return $this->withLease($fixture, 'retention-preview', fn (string $root, int $deadline): array => $this->retentionCandidates($root, $keep, $deadline));
     }
 
     /** @return list<string> */
     public function prune(string $fixture, int $keep, array $confirmed): array
     {
-        return $this->withLease($fixture, function (string $root, int $deadline) use ($keep, $confirmed): array {
+        return $this->withLease($fixture, 'retention-prune', function (string $root, int $deadline) use ($keep, $confirmed): array {
             $candidates = $this->retentionCandidates($root, $keep, $deadline);
             $this->require($confirmed === $candidates);
 
@@ -120,7 +124,94 @@ class BackupRecoveryDrill
         });
     }
 
-    private function withLease(string $fixture, Closure $operation): mixed
+    /** @return list<string> */
+    public function interruptedPreview(string $fixture): array
+    {
+        return $this->withLease($fixture, 'interrupted-preview', fn (string $root, int $deadline): array => array_keys($this->interruptedCandidates($root, $deadline)));
+    }
+
+    /** @return list<string> */
+    public function recoverInterrupted(string $fixture, array $confirmed): array
+    {
+        return $this->withLease($fixture, 'interrupted-cleanup', function (string $root, int $deadline) use ($confirmed): array {
+            $candidates = $this->interruptedCandidates($root, $deadline);
+            $this->require(array_keys($candidates) === $confirmed);
+
+            foreach ($candidates as $name => $files) {
+                $this->checkTime($deadline);
+                $stage = $root.'/'.$name;
+                $this->require($this->interruptedFiles($stage, $deadline) === $files);
+
+                foreach ($files as $file => $identity) {
+                    $this->require($this->fileIdentity($stage.'/'.$file, 0600) === $identity);
+                    $this->require(@unlink($stage.'/'.$file));
+                }
+
+                $this->require(@rmdir($stage));
+            }
+
+            return $confirmed;
+        });
+    }
+
+    private function interruptedCandidates(string $root, int $deadline): array
+    {
+        $candidates = [];
+        $count = 0;
+
+        foreach (new DirectoryIterator($root) as $entry) {
+            $this->checkTime($deadline);
+            $this->require(++$count <= 256);
+            $name = $entry->getFilename();
+
+            if (preg_match('/\Adrill-[0-9a-f]{32}\z/', $name) === 1) {
+                $this->require(count($candidates) < self::MAX_SETS);
+                $candidates[$name] = $this->interruptedFiles($root.'/'.$name, $deadline);
+            }
+        }
+
+        ksort($candidates);
+
+        return $candidates;
+    }
+
+    private function interruptedFiles(string $stage, int $deadline): array
+    {
+        $this->directory($stage);
+        $files = [];
+
+        foreach (new DirectoryIterator($stage) as $entry) {
+            $this->checkTime($deadline);
+
+            if ($entry->isDot()) {
+                continue;
+            }
+
+            $name = $entry->getFilename();
+            $this->require(count($files) < 133 && (in_array($name, ['artifact', 'database.sqlite', 'database.sqlite-wal', 'database.sqlite-shm', 'database.sqlite-journal'], true)
+                || preg_match('/\Adocument-(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-8])\z/', $name) === 1));
+            $files[$name] = $this->fileIdentity($stage.'/'.$name, 0600);
+        }
+
+        ksort($files);
+
+        return $files;
+    }
+
+    private function record(string $event, bool $success): void
+    {
+        try {
+            if ($success) {
+                Log::info('Isolated recovery operation completed.', ['operation' => $event]);
+            } else {
+                Log::warning('Isolated recovery operation rejected.', ['operation' => $event]);
+            }
+        } catch (Throwable) {
+            // Logging availability must not affect recovery correctness.
+        }
+    }
+
+    private function withLease(string $fixture, string $event, Closure $operation): mixed
     {
         $lease = null;
 
@@ -148,11 +239,16 @@ class BackupRecoveryDrill
             try {
                 $this->require($root === $this->guard($fixture));
 
-                return $operation($root, $deadline);
+                $result = $operation($root, $deadline);
+                $this->record($event, true);
+
+                return $result;
             } finally {
                 @flock($lease, LOCK_UN);
             }
         } catch (Throwable) {
+            $this->record($event, false);
+
             // Fixed diagnostic only. Never retain source SQL, paths, secrets,
             // student records, process output or consumer exceptions.
             throw new BackupCaptureException('Isolated recovery operation failed.');
@@ -195,7 +291,7 @@ class BackupRecoveryDrill
         $this->require(preg_match('/\A[0-9a-f]{32}\z/', $id) === 1);
         $path = $root.'/'.$id.'.smsbackup';
         $before = $this->fileIdentity($path, 0600);
-        $stage = $this->stage($root);
+        $stage = $this->stage($root, $stageIdentity);
         $managed = array_merge(['database.sqlite', 'database.sqlite-wal', 'database.sqlite-shm', 'database.sqlite-journal'], array_map(static fn (int $index): string => 'document-'.$index, range(1, self::MAX_DOCUMENTS)));
 
         try {
@@ -226,7 +322,7 @@ class BackupRecoveryDrill
 
             return $consumer($database, $documents);
         } finally {
-            $this->cleanStage($stage, $managed);
+            $this->cleanStage($stage, $managed, $stageIdentity);
         }
     }
 
@@ -327,21 +423,47 @@ class BackupRecoveryDrill
         return $path;
     }
 
-    private function stage(string $root): string
+    private function assertPublicationCapacity(string $root, int $deadline): void
+    {
+        $sets = 0;
+        $enumerated = 0;
+
+        foreach (new DirectoryIterator($root) as $entry) {
+            $this->checkTime($deadline);
+            $this->require(++$enumerated <= 256);
+
+            if (preg_match('/\A[0-9a-f]{32}\.smsbackup\z/', $entry->getFilename()) === 1) {
+                $this->fileIdentity($root.'/'.$entry->getFilename(), 0600);
+                $this->require(++$sets < self::MAX_SETS);
+            }
+        }
+    }
+
+    private function directoryIdentity(string $path): array
+    {
+        $this->directory($path);
+        $stat = @lstat($path);
+        $this->require(is_array($stat));
+
+        return [$stat['dev'], $stat['ino']];
+    }
+
+    private function stage(string $root, ?array &$identity): string
     {
         $path = $root.'/drill-'.bin2hex(random_bytes(16));
         $this->require(@mkdir($path, 0700));
-        $this->directory($path);
+        $identity = $this->directoryIdentity($path);
 
         return $path;
     }
 
-    private function cleanStage(string $stage, array $managed): void
+    private function cleanStage(string $stage, array $managed, array $identity): void
     {
-        $this->directory($stage);
+        $this->require($this->directoryIdentity($stage) === $identity);
         $complete = true;
 
         foreach ($managed as $file) {
+            $this->require($this->directoryIdentity($stage) === $identity);
             $path = $stage.'/'.$file;
 
             if (@lstat($path) !== false && ! @unlink($path)) {
@@ -349,7 +471,7 @@ class BackupRecoveryDrill
             }
         }
 
-        $this->require(@rmdir($stage) && $complete);
+        $this->require($this->directoryIdentity($stage) === $identity && @rmdir($stage) && $complete);
     }
 
     private function directory(string $path): void
