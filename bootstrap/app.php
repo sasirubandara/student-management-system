@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\GuardedQueueWorkCommand;
+use App\Console\GuardedScheduleRunCommand;
 use App\Http\Middleware\ConfigureTransportTrust;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
@@ -23,7 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
-    ->withCommands([GuardedQueueWorkCommand::class])
+    ->withCommands([GuardedQueueWorkCommand::class, GuardedScheduleRunCommand::class])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->remove(TrustProxies::class);
         $middleware->prepend(ConfigureTransportTrust::class);

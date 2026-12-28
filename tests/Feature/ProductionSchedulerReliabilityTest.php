@@ -425,6 +425,7 @@ it('fails closed on unsafe production redispatch settings without starting repor
 ]);
 
 it('returns confidential failure diagnostics when the recovery database scan fails', function (string $command, bool $execute): void {
+    configureIsolatedSchedulerCache();
     config(['app.env' => 'production', ...ProductionQueueFixture::configuration()]);
     Queue::fake();
     Storage::fake('local');

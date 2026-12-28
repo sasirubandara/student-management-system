@@ -22,6 +22,17 @@ class CleanupReportExports extends Command
 
     public function handle(): int
     {
+        try {
+            return $this->recover();
+        } catch (Throwable) {
+            $this->error('REPORT_RECOVERY_FAILED: Report cleanup could not complete; verify database and private storage availability.');
+
+            return self::FAILURE;
+        }
+    }
+
+    private function recover(): int
+    {
         $now = now();
         $cutoff = $now->copy()->subMinutes(
             self::STALE_AFTER_MINUTES

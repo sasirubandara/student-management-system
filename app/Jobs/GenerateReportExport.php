@@ -10,6 +10,7 @@ use App\Services\AuditLogger;
 use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportFileGenerator;
 use App\Services\Reports\ReportExportPath;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +21,7 @@ use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
-class GenerateReportExport implements ShouldQueue
+class GenerateReportExport implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
@@ -30,6 +31,9 @@ class GenerateReportExport implements ShouldQueue
 
     public bool $failOnTimeout = true;
 
+    // Allow recovery after a lost dispatch lock; outstanding queue rows still prevent duplicates.
+    public int $uniqueFor = 600;
+
     public readonly string $processingToken;
 
     public function __construct(
@@ -38,6 +42,11 @@ class GenerateReportExport implements ShouldQueue
         $this->processingToken = (string) Str::uuid();
 
         $this->onQueue('report-exports');
+    }
+
+    public function uniqueId(): string
+    {
+        return (string) $this->exportRequestId;
     }
 
     public function handle(ReportExportFileGenerator $generator): void

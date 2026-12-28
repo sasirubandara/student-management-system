@@ -5,10 +5,12 @@ namespace App\Providers;
 use App\Http\Middleware\ConfidentialAuthenticationThrottle;
 use App\Http\Middleware\EnforceProductionCsrf;
 use App\Services\ProductionSessionConfiguration;
+use App\Services\Reports\ReportExportQueuePayload;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Queue;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\ServiceProvider;
@@ -42,6 +44,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Register metadata without resolving a queue driver during bootstrap.
+        Queue::createPayloadUsing(ReportExportQueuePayload::metadata(...));
+
         // Preserve Sanctum's checks and close the exact expiration boundary.
         Sanctum::authenticateAccessTokensUsing(
             static fn (PersonalAccessToken $token, bool $isValid): bool => $isValid
