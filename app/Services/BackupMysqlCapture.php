@@ -76,14 +76,16 @@ class BackupMysqlCapture
             }
 
             $environment = array_fill_keys(array_keys(array_merge($_SERVER, $_ENV, getenv())), false);
+            // MySQL 8.0 predates --no-login-paths. Use the documented
+            // isolated login-file path as well as a fresh private HOME.
             $environment['HOME'] = $stage;
+            $environment['MYSQL_TEST_LOGIN_FILE'] = $stage.'/.mylogin.cnf';
             $environment['PATH'] = '/usr/bin:/bin';
             $environment['LC_ALL'] = 'C';
 
             $process = new Process([
                 $binary,
                 '--defaults-file='.$credentials,
-                '--no-login-paths',
                 '--single-transaction',
                 '--quick',
                 '--skip-lock-tables',
