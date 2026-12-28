@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Http\Middleware\ConfidentialAuthenticationThrottle;
 use App\Http\Middleware\EnforceProductionCsrf;
+use App\Routing\ConfidentialCallableDispatcher;
+use App\Routing\ConfidentialControllerDispatcher;
 use App\Services\ProductionSessionConfiguration;
 use App\Services\Reports\ReportExportQueuePayload;
 use Illuminate\Cache\RateLimiter;
@@ -11,6 +13,8 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Queue;
+use Illuminate\Routing\Contracts\CallableDispatcher;
+use Illuminate\Routing\Contracts\ControllerDispatcher;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\ServiceProvider;
@@ -28,6 +32,9 @@ class AppServiceProvider extends ServiceProvider
         // Preserve Laravel's registered middleware identity and its route ordering.
         $this->app->bind(PreventRequestForgery::class, EnforceProductionCsrf::class);
         $this->app->bind(ThrottleRequests::class, ConfidentialAuthenticationThrottle::class);
+
+        $this->app->singleton(CallableDispatcher::class, fn ($app) => new ConfidentialCallableDispatcher($app));
+        $this->app->singleton(ControllerDispatcher::class, fn ($app) => new ConfidentialControllerDispatcher($app));
 
         $session = $this->app->make(ProductionSessionConfiguration::class);
 

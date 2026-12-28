@@ -271,3 +271,47 @@ it('does not mutate the configured debug setting while producing a confidential 
         ->assertStatus(500)
         ->assertJsonPath('message', 'private-lifecycle-marker');
 });
+
+class ProductionExceptionProbeController
+{
+    public function __invoke(): never
+    {
+        throw new HttpResponseException(response()->json(['message' => 'private-controller-exception-marker'], 503));
+    }
+}
+
+it('sanitizes prebuilt exception responses returned by controller actions', function (): void {
+    Route::get('/api/v1/exception-controller-probe', ProductionExceptionProbeController::class);
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-controller-probe'));
+
+    expectConfidentialException($response, 503, 'private-controller-exception-marker');
+    expectPrivateExceptionCache($response);
+});
+
+it('sanitizes prebuilt client error exceptions without changing ordinary client error responses', function (): void {
+    Route::get('/api/v1/exception-client-probe', function (): never {
+        throw new HttpResponseException(response()->json(['message' => 'private-client-exception-marker'], 403));
+    });
+    Route::get('/api/v1/ordinary-client-probe', fn () => response()->json(['message' => 'Explicit application response.'], 403));
+
+    $response = $this->getJson(productionExceptionUrl('/api/v1/exception-client-probe'));
+    expectConfidentialException($response, 403, 'private-client-exception-marker');
+    expectPrivateExceptionCache($response);
+
+    $this->getJson(productionExceptionUrl('/api/v1/ordinary-client-probe'))
+        ->assertForbidden()
+        ->assertExactJson(['message' => 'Explicit application response.']);
+});
+
+it('preserves native prebuilt exception responses outside production', function (): void {
+    config(['app.env' => 'local']);
+
+    Route::get('/api/v1/exception-probe', function (): never {
+        throw new HttpResponseException(response()->json(['message' => 'development-response-marker'], 503));
+    });
+
+    $this->getJson(productionExceptionUrl('/api/v1/exception-probe'))
+        ->assertStatus(503)
+        ->assertExactJson(['message' => 'development-response-marker']);
+});

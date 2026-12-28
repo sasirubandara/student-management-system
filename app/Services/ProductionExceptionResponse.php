@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Closure;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -76,6 +77,24 @@ class ProductionExceptionResponse
         $response->headers->set('Cache-Control', 'private, no-store');
 
         return $response;
+    }
+
+    /**
+     * Laravel's route action runner returns HttpResponseException responses
+     * directly, without invoking the exception handler. Guard this path at
+     * the dispatcher boundary while retaining native dispatch behavior.
+     */
+    public function protectRouteAction(Closure $action, Request $request): mixed
+    {
+        try {
+            return $action();
+        } catch (HttpResponseException $exception) {
+            if (! $this->isProduction()) {
+                throw $exception;
+            }
+
+            return $this->finalize($exception->getResponse(), $exception, $request);
+        }
     }
 
     private function isProduction(): bool
