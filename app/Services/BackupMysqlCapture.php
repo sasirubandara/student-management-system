@@ -21,6 +21,7 @@ class BackupMysqlCapture
      */
     public function withSnapshot(Closure $consumer): mixed
     {
+        $phase = 'fixture-preflight';
         $stage = null;
         $stageIdentity = null;
         $stream = null;
@@ -28,6 +29,7 @@ class BackupMysqlCapture
 
         try {
             $this->verifyFixture();
+            $phase = 'private-stage';
             $root = $this->config->get('backup.root');
             $maximum = (int) $this->config->get('backup.max_bytes');
             $rootIdentity = $this->identity($root, 0040000, 0700);
@@ -66,6 +68,7 @@ class BackupMysqlCapture
 
             // Fixed binary and options only. The first argument selects our
             // owner-only client option file. No raw password enters argv.
+            $phase = 'client-setup';
             $binary = '/usr/bin/mysqldump';
 
             if (! is_file($binary) || ! is_executable($binary)) {
@@ -99,6 +102,7 @@ class BackupMysqlCapture
             $process->setTimeout((int) $this->config->get('backup.timeout_seconds'));
             $process->disableOutput();
             $bytes = 0;
+            $phase = 'client-execution';
             $exit = $process->run(function (string $type, string $chunk) use ($stream, $maximum, &$bytes): void {
                 if ($type !== Process::OUT) {
                     return;
@@ -113,12 +117,16 @@ class BackupMysqlCapture
                 $bytes += $length;
             });
 
+            $phase = $exit !== 0 ? 'client-exit' : 'output-write';
+
             if ($exit !== 0 || $bytes < 1 || ! @fflush($stream)) {
                 throw new BackupCaptureException('MySQL snapshot could not be captured.');
             }
 
             fclose($stream);
             $stream = null;
+
+            $phase = 'output-verification';
 
             if ($this->identity($root, 0040000, 0700) !== $rootIdentity
                 || $this->identity($stage, 0040000, 0700) !== $stageIdentity
@@ -127,11 +135,13 @@ class BackupMysqlCapture
                 throw new BackupCaptureException('MySQL capture output could not be verified.');
             }
 
+            $phase = 'consumer';
+
             return $consumer($destination);
         } catch (Throwable) {
             // Process and database exceptions may contain connection
             // configuration, SQL, paths or data. Do not chain or log them.
-            throw new BackupCaptureException('Isolated MySQL snapshot capture failed.');
+            throw new BackupCaptureException('Isolated MySQL snapshot capture failed: '.$phase.'.');
         } finally {
             try {
                 if ($process !== null && $process->isRunning()) {

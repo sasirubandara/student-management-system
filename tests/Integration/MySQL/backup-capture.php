@@ -14,7 +14,10 @@ $app->make(Kernel::class)->bootstrap();
 // Laravel's CLI exception handler can render an unhandled exception without
 // setting a failing process exit code. This standalone CI harness must fail.
 set_exception_handler(static function (Throwable $exception): void {
-    fwrite(STDERR, 'Isolated MySQL capture fixture failed.'.PHP_EOL);
+    $message = $exception instanceof BackupCaptureException && preg_match('/\AIsolated MySQL snapshot capture failed: (?:fixture-preflight|private-stage|client-setup|client-execution|client-exit|output-write|output-verification|consumer)\.\z/', $exception->getMessage()) === 1
+        ? $exception->getMessage()
+        : 'Isolated MySQL capture fixture failed.';
+    fwrite(STDERR, $message.PHP_EOL);
     exit(1);
 });
 
@@ -59,6 +62,8 @@ try {
     DB::table('backup_fixture_parents')->insert(['id' => 1, 'label' => 'synthetic-mysql-backup-marker']);
     DB::table('backup_fixture_children')->insert(['id' => 1, 'parent_id' => 1, 'payload' => hex2bin('0011ff')]);
 
+    verifyBackupFixture(app(\App\Services\BackupConfiguration::class)->violations() === [], 'Fixture backup configuration preflight passed.');
+    echo 'Fixture schema and committed synthetic data prepared.'.PHP_EOL;
     $observed = null;
     $contents = app(BackupMysqlCapture::class)->withSnapshot(function (string $path) use ($root, &$observed): string {
         $observed = $path;
