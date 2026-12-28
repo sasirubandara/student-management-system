@@ -2,6 +2,7 @@
 
 use App\Console\GuardedQueueWorkCommand;
 use App\Console\GuardedScheduleRunCommand;
+use App\Exceptions\ConfidentialExceptionHandler;
 use App\Http\Middleware\ConfigureTransportTrust;
 use App\Http\Middleware\EnsureApiUserIsActive;
 use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
@@ -9,7 +10,9 @@ use App\Http\Middleware\EnsureProductionSessionPolicy;
 use App\Http\Middleware\EnsureUserHasSupportedRole;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\SecurityHeaders;
+use App\Logging\ConfidentialLogManager;
 use App\Services\ProductionExceptionResponse;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -18,7 +21,7 @@ use Illuminate\Http\Request;
 use Laravel\Sanctum\Http\Middleware\CheckAbilities;
 use Symfony\Component\HttpFoundation\Response;
 
-return Application::configure(basePath: dirname(__DIR__))
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
@@ -56,3 +59,8 @@ return Application::configure(basePath: dirname(__DIR__))
             return app(SecurityHeaders::class)->apply($request, $response);
         });
     })->create();
+
+$app->singleton(ExceptionHandler::class, ConfidentialExceptionHandler::class);
+$app->singleton('log', fn ($app) => new ConfidentialLogManager($app));
+
+return $app;
