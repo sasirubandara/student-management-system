@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionSessionFixture;
 
 beforeEach(function (): void {
@@ -253,7 +254,7 @@ it('preserves local and testing host compatibility without production host enfor
 it('fails closed for invalid or blanket proxy trust settings and reports only a stable configuration label', function (mixed $proxies): void {
     config(['security.transport.trusted_proxies' => $proxies]);
 
-    $status = Artisan::call('security:check-production', ['--require-production' => true]);
+    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(1)
@@ -284,7 +285,7 @@ it('fails closed for invalid or blanket proxy trust settings and reports only a 
 it('rejects malformed or wildcard trusted hosts and does not permit an arbitrary host', function (mixed $hosts): void {
     config(['security.transport.trusted_hosts' => $hosts]);
 
-    $status = Artisan::call('security:check-production', ['--require-production' => true]);
+    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(1)
@@ -310,7 +311,7 @@ it('accepts valid explicit IPv4 and IPv6 proxy allowlists and literal hostname a
         'security.transport.trusted_hosts' => ['portal.example.test', 'staff.example.test'],
     ]);
 
-    $status = Artisan::call('security:check-production', ['--require-production' => true]);
+    $status = ProductionDatabaseFixture::check(['--require-production' => true]);
     $output = Artisan::output();
 
     expect($status)->toBe(0)
@@ -464,7 +465,7 @@ it('keeps only the canonical host if any configured alias is invalid', function 
 it('fails closed for non-list or malformed proxy configurations', function (array $proxies): void {
     config(['security.transport.trusted_proxies' => $proxies]);
 
-    expect(Artisan::call('security:check-production', ['--require-production' => true]))->toBe(1)
+    expect(ProductionDatabaseFixture::check(['--require-production' => true]))->toBe(1)
         ->and(Artisan::output())->toContain('SECURITY_TRUSTED_PROXIES');
 
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
