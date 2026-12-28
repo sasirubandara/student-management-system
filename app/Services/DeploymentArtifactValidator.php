@@ -46,11 +46,17 @@ class DeploymentArtifactValidator
         return $violations;
     }
 
-    private function readableFile(string $path): bool
+    private function readableFile(string $path, bool $allowEmpty = false): bool
     {
         clearstatcache(true, $path);
 
-        return ! is_link($path) && is_file($path) && is_readable($path) && @filesize($path) > 0;
+        if (is_link($path) || ! is_file($path) || ! is_readable($path)) {
+            return false;
+        }
+
+        $size = @filesize($path);
+
+        return $size !== false && ($allowEmpty || $size > 0);
     }
 
     private function validManifest(): bool
@@ -152,6 +158,8 @@ class DeploymentArtifactValidator
 
         return $resolved !== false
             && str_starts_with($resolved, $root.DIRECTORY_SEPARATOR)
-            && $this->readableFile($resolved);
+            // Vite can legitimately emit an empty JavaScript entry when the
+            // application has no remaining script content after bundling.
+            && $this->readableFile($resolved, str_ends_with($relative, '.js') || str_ends_with($relative, '.mjs'));
     }
 }

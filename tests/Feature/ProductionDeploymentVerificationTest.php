@@ -235,3 +235,19 @@ it('collects independent artifact failures without revealing their paths', funct
         ->and($output)->toContain('ROUTE_CACHE', 'EVENT_CACHE', 'VITE_MANIFEST')
         ->not->toContain($this->releaseRoot);
 });
+
+it('accepts a generated empty JavaScript bundle without requiring content that Vite omits', function (): void {
+    File::put($this->releasePublic.'/build/assets/app-Xy34.js', '');
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(0)->and($output)->toContain('Deployment verification passed.');
+});
+
+it('still rejects empty stylesheet artifacts', function (): void {
+    File::put($this->releasePublic.'/build/assets/app-Ab12.css', '');
+
+    [$status, $output] = runReleaseVerification($this->releaseRoot);
+
+    expect($status)->toBe(1)->and($output)->toContain('VITE_MANIFEST');
+});
