@@ -43,6 +43,15 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - name: Resolve targeted CommonMark security remediation
+        shell: bash
+        run: |
+          set -euo pipefail
+          composer update league/commonmark --with-dependencies --no-interaction --prefer-dist --no-scripts --no-progress
+          echo 'BEGIN_COMPOSER_LOCK_DIFF'
+          git diff --no-color -- composer.lock
+          echo 'END_COMPOSER_LOCK_DIFF'
+
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
