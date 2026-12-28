@@ -931,6 +931,46 @@ The December 27, 2026 [Laravel CI run #184](https://github.com/sasirubandara/stu
 
 The first CI dependency audit detected two December 26 advisories affecting Carbon versions below 3.17.0 (GHSA-5cvh-686p-h46c and GHSA-3hfg-7jjg-93f8). The targeted Composer resolution updated Carbon from 3.16.1 to 3.17.0, Symfony Translation from 8.2.0 to 8.2.2, and Symfony Polyfill Mbstring from 1.43.3 to 1.44.1. The resolved lockfile passed the Laravel CI checks above. The integration runs verified the same application changes with the original committed lockfile; the subsequent PR runs verify deterministic installation from the remediated lockfile. The CI workflow enforces dependency audits rather than bypassing them.
 
+## Production Configuration and Deployment Readiness (Issue #81)
+
+### Configuration and runtime boundaries
+
+The supported production profile is explicit and validated using resolved configuration, including cached settings:
+
+- Valid production environment, disabled debug, compatible current/previous encryption keys and an absolute HTTPS application URL.
+- Explicit trusted proxy and host settings, verified HTTPS URL generation and HSTS policy handling.
+- Encrypted database-backed sessions, secure host-only cookies, bounded lifetime and CSRF origin/token protection.
+- MySQL/InnoDB connection policy, remote certificate verification, shared database cache and rate limiter isolation.
+- Guarded persistent queue workers and scheduler maintenance with verified failure handling and timeout/overlap policies.
+- Dedicated private filesystem roots, authorization, canonical path checks, transactional mutation/cleanup coordination and prevention of generic signed serving.
+
+### Exception responses and operational logs
+
+The production exception handler prevents raw diagnostic payloads and debug rendering in ordinary error responses, while retaining established status and validation/authentication contracts. The managed logging boundary uses allowlisted messages, bounded severity/context, skips custom exception reporters/context in production, and sanitizes Monolog record output before formatting. It contains recursive writes, listener exceptions and failed transports; the default emergency file is `storage/logs/emergency.log` with restricted file permissions where supported.
+
+This privacy boundary applies to managed application channels. Direct I/O, independent third-party logging, handler-specific behavior after the managed Monolog boundary, operating-system and infrastructure logs require independent configuration, access control and monitoring. Database audit records remain a separate minimized business history.
+
+### Deployment verification and CI
+
+`security:check-production --require-production` validates the supported resolved configuration without contacting live backends. `security:verify-deployment` additionally verifies readable nonempty configuration/route/event cache artifacts, rejects a Vite hot file and validates a bounded production manifest, required entrypoints and referenced local asset files. A valid empty generated JavaScript bundle is supported; missing files, unsafe links and malformed references are rejected.
+
+The release command is read-only and reports fixed labels rather than values or paths. It is not a content attestation or proof of cache freshness, actual service connectivity, infrastructure permissions, or deployment success.
+
+CI uses synthetic profiles and isolated cache paths; it verifies real config/route/event/Blade cache generation, cached runtime behavior, built release assets, rejection of an incomplete release, and disposable SQLite migrations with no pending migrations. The dedicated MySQL and Linux worker/Chromium workflows verify their own isolated integration scenarios on pull requests.
+
+On December 28, 2026, [Laravel CI run #241](https://github.com/sasirubandara/student-management-system/actions/runs/52259226247) verified commit `bb5f26c`:
+
+| Check | Verified result |
+| --- | --- |
+| Full Pest suite | 4,475 passed; 25,887 assertions; 92.84 s |
+| Production deployment verification | 45 focused cases passed |
+| Diagnostic confidentiality | 50 focused cases passed |
+| Laravel Pint and Composer validation/platform checks | Passed |
+| Composer audit and npm audit | No known vulnerabilities reported by the tools |
+| Production Vite build and cached release/Blade/migration checks | Passed |
+
+See [Production Deployment Readiness](production-deployment.md) for the operator checklist, infrastructure responsibilities, secret rotation, release commands, backup/restore and rollback limitations. These results establish an application and isolated CI checkpoint, not a live production installation or formal security certification.
+
 ## Further Security Improvements
 
 The planned implementation of HTTP security headers, authentication and session lifecycle protection, authorization and resource access control, and input validation and file security hardening is complete.
@@ -940,7 +980,7 @@ Remaining priorities include:
 - Monitor token cleanup and review authentication limits against real deployment traffic.
 - Review audit retention and monitoring policies against the actual deployment environment.
 - Automated dependency security checks and regression verification.
-- Production security configuration and deployment validation.
+- Target-environment deployment validation, operational monitoring, supervised workers and independently rehearsed backup/restore.
 - Continued browser compatibility and database concurrency verification.
 
 Operational file security, malware scanning requirements, infrastructure-level resource controls, and production monitoring remain subject to deployment-specific assessment.

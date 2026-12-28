@@ -807,6 +807,18 @@ The implementation adds 437 automated regression cases without introducing datab
 
 See [Application Security Documentation](docs/security.md) for configuration, implementation details, and limitations.
 
+### Production Security and Deployment Readiness (Issue #81)
+
+The production release profile includes environment and encryption-key validation, verified HTTPS and proxy/host trust, secure database-backed sessions and CSRF boundaries, MySQL/TLS and shared-cache checks, guarded queue and scheduler startup, protected private storage access and mutations, and confidential exception reporting and operational logging.
+
+- Run `php artisan security:check-production --require-production` to validate resolved production configuration without exposing secrets or contacting live services.
+- Run `php artisan security:verify-deployment` after building release caches and Vite assets to check the prepared release without modifying it.
+- Use the separate [.env.production.example](.env.production.example) template, protected deployment secrets, dedicated MySQL/cache/queue settings and verified storage paths.
+- Production exception and operational logs use bounded diagnostic categories, safe messages, sanitized records and isolated emergency logging. They do not replace infrastructure monitoring.
+- CI verifies the synthetic cached-production profile, release artifacts, compiled Blade views, isolated database migrations, production build and regression coverage.
+
+See the [Production Deployment Readiness Guide](docs/production-deployment.md) for setup, verification, operational monitoring, backup/restore and rollback requirements. Actual deployment and production infrastructure validation remain separate responsibilities.
+
 ## Role Permissions
 
 The following permissions apply to active accounts with supported roles and remain subject to resource ownership, record status, and business rules.
@@ -1404,6 +1416,21 @@ Composer validation, dependency security auditing, platform requirements, config
 
 These results represent local development verification, not source code coverage, production security certification, or exhaustive integration coverage.
 
+### Production Security and Release Verification Tests
+
+The production-focused regression suites use synthetic configuration, isolated file artifacts and test databases.
+
+```bash
+php artisan test tests/Feature/ProductionConfigurationReadinessTest.php
+php artisan test tests/Feature/ProductionDeploymentVerificationTest.php
+php artisan test tests/Feature/ProductionDiagnosticConfidentialityTest.php
+php artisan test tests/Feature/ProductionExceptionResponseTest.php
+```
+
+The complete Pest suite and cached-runtime CI probes additionally exercise HTTPS, session/CSRF, database/cache, worker/scheduler and private-storage boundaries. Do not run the test suite against a production database, storage root or secrets.
+
+See [Production Deployment Readiness](docs/production-deployment.md) for the read-only release commands and their limitations.
+
 ### Additional Unit and Feature Tests
 
 Run the grade calculator unit tests:
@@ -1476,7 +1503,9 @@ The workflow:
 
 7. Builds frontend assets using Vite.
 
-8. Runs Pest with an explicit 512 MB PHP memory limit (`php -d memory_limit=512M vendor/bin/pest`).
+8. Verifies production readiness with isolated configuration, route and event caches, compiled Blade views, release assets and disposable SQLite migrations; verifies rejection of incomplete releases.
+
+9. Runs Pest with an explicit 512 MB PHP memory limit (`php -d memory_limit=512M vendor/bin/pest`).
 
 The workflow uses SQLite for automated testing and does not require access to the local development database.
 
@@ -1486,7 +1515,7 @@ In addition to the standard Laravel CI workflow, the project includes dedicated 
 
 | Workflow | Purpose |
 |---|---|
-| Laravel CI | Application regression testing and frontend build verification using SQLite. |
+| Laravel CI | Application regression testing, dependency audits, frontend build and isolated cached-production release verification, including SQLite migrations. |
 | Report Export Linux Integration | Linux queue-worker processing, export recovery, worker interruption, and Chromium PDF generation. |
 | MySQL Scheduling Integration | Independent-process MySQL/InnoDB scheduling concurrency and database integrity verification. |
 
@@ -1536,10 +1565,10 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Extend Export Center browser interaction testing and deployment verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
-- Continue security logging and privacy improvements, automated dependency auditing, regression verification and production configuration checks.
+- Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
 - Prepare frontend resources for strict Content Security Policy enforcement and verify browser compatibility.
 - Database backup and recovery.
-- Deployment preparation.
+- Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity.
 - Performance optimization.
 
 ## Project Structure
@@ -1594,6 +1623,8 @@ student-management-system/
 │   ├── mysql-scheduling-integration.md
 │   ├── report-export-center.md
 │   ├── report-export-performance.md
+│   ├── production-deployment.md
+│   ├── security.md
 │   └── rest-api.md
 ├── routes/
 ├── storage/
@@ -1663,6 +1694,8 @@ Input and file security controls include bounded CSV processing, validated priva
 See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations.
 
 ## Project Status
+
+**Latest verified production-readiness checkpoint:** On December 28, 2026, Laravel CI run [241](https://github.com/sasirubandara/student-management-system/actions/runs/52259226247) on commit `bb5f26c` passed **4,475 tests with 25,887 assertions and zero failures** (92.84 seconds). The CI workflow also passed Laravel Pint, Composer validation/platform requirements/audit, npm audit, Vite production build, cached-production release verification, Blade compilation and disposable SQLite migrations. This is a verified engineering checkpoint, not a live production deployment or performance benchmark.
 
 **Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation, student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
 
