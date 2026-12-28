@@ -25,7 +25,7 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
     {
         $policy = $this->laravel->make(ProductionSchedulerConfiguration::class);
 
-        if (! $policy->isProduction()) {
+        if ($policy->isProduction() === false) {
             return parent::execute($input, $output);
         }
 
@@ -57,7 +57,7 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
 
     protected function runSingleServerEvent($event)
     {
-        if (! $this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction()) {
+        if ($this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction() === false) {
             parent::runSingleServerEvent($event);
 
             return;
@@ -75,7 +75,7 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
 
     protected function runEvent($event)
     {
-        if (! $this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction()) {
+        if ($this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction() === false) {
             parent::runEvent($event);
 
             return;
