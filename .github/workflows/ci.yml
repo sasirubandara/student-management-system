@@ -102,7 +102,8 @@ jobs:
           cache_dir="$(mktemp -d "$RUNNER_TEMP/production-preflight.XXXXXX")"
           export APP_CONFIG_CACHE="$cache_dir/config.php"
           runtime_cache="$cache_dir/runtime.php"
-          trap 'rm -f -- "$APP_CONFIG_CACHE" "$runtime_cache"; rmdir -- "$cache_dir"' EXIT
+          ca_fixture="$cache_dir/mysql-ca.pem"
+          trap 'rm -f -- "$APP_CONFIG_CACHE" "$runtime_cache" "$ca_fixture"; rmdir -- "$cache_dir"' EXIT
           export APP_KEY="$(php -r 'echo "base64:".base64_encode(str_repeat("k", 32));')"
 
           # The CLI preflight validates synthetic MySQL; HTTP lifecycle tests use
@@ -298,6 +299,63 @@ jobs:
           fi
           echo 'Cached production CSRF verification passed.'
 
+          # Remote MySQL preflight checks CA path readability and the resolved
+          # verification flag only. No real certificate or database is used.
+          touch "$ca_fixture"
+          DB_HOST=db.example.test MYSQL_ATTR_SSL_CA="$ca_fixture" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+            php artisan config:cache --no-interaction
+          test -f "$APP_CONFIG_CACHE"
+          if ! output="$(DB_CONNECTION=sqlite DB_HOST=invalid DB_PASSWORD= MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=false \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached verified MySQL configuration to pass.'
+            exit 1
+          fi
+          grep -Fq 'passed' <<< "$output"
+          if [[ "$output" == *"$ca_fixture"* || "$output" == *synthetic-ci-db-password* ]]; then
+            echo 'Production diagnostics exposed confidential database configuration.'
+            exit 1
+          fi
+
+          # Preserve explicit malformed, false, zero and blank options in the cache.
+          for verification in false 0 '' private-cache-db-verification; do
+            DB_HOST=db.example.test MYSQL_ATTR_SSL_CA="$ca_fixture" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT="$verification" \
+              php artisan config:cache --no-interaction
+            if output="$(MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+              php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+              echo 'Expected cached invalid MySQL TLS configuration to fail.'
+              exit 1
+            else
+              status=$?
+              test "$status" -eq 1
+            fi
+            grep -Fq 'MYSQL_ATTR_SSL_VERIFY_SERVER_CERT' <<< "$output"
+            if [[ "$output" == *"$ca_fixture"* || "$output" == *private-cache-db-* || "$output" == *synthetic-ci-db-password* ]]; then
+              echo 'Production diagnostics exposed confidential MySQL TLS configuration.'
+              exit 1
+            fi
+          done
+
+          DB_URL=mysql://private-cache-db-user:private-cache-db-password@db.example.test/other \
+            DB_HOST='private-cache-db-host;port=1' DB_PORT=03306 SESSION_CONNECTION=sqlite \
+            MYSQL_ATTR_SSL_CA="$ca_fixture-private-cache-db-ca" MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=false \
+            php artisan config:cache --no-interaction
+          if output="$(DB_URL= DB_HOST=127.0.0.1 DB_PORT=3306 SESSION_CONNECTION=null MYSQL_ATTR_SSL_CA= MYSQL_ATTR_SSL_VERIFY_SERVER_CERT=true \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached database overrides to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in DB_URL DB_HOST DB_PORT SESSION_CONNECTION MYSQL_ATTR_SSL_CA MYSQL_ATTR_SSL_VERIFY_SERVER_CERT; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-cache-db-* || "$output" == *"$ca_fixture"* || "$output" == *synthetic-ci-db-password* ]]; then
+            echo 'Production diagnostics exposed confidential database override values.'
+            exit 1
+          fi
+
+          echo 'Cached production database and TLS policy verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

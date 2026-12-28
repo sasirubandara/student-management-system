@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Pdo\Mysql;
 use Symfony\Component\Process\Process;
+use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionSessionFixture;
 
 /**
@@ -50,24 +51,7 @@ beforeEach(function (): void {
         'security.headers.hsts.max_age' => 31536000,
         'security.headers.hsts.include_subdomains' => false,
         ...ProductionSessionFixture::configuration(),
-        'database.default' => 'mysql',
-        'database.connections.mysql' => [
-            'driver' => 'mysql',
-            'url' => null,
-            'host' => '127.0.0.1',
-            'port' => '3306',
-            'database' => 'student_management',
-            'username' => 'sms_application',
-            'password' => 'synthetic-db-password-only!',
-            'unix_socket' => '',
-            'charset' => 'utf8mb4',
-            'collation' => 'utf8mb4_unicode_ci',
-            'prefix' => '',
-            'prefix_indexes' => true,
-            'strict' => true,
-            'engine' => 'InnoDB',
-            'options' => [],
-        ],
+        ...ProductionDatabaseFixture::configuration(),
     ]);
 });
 
@@ -410,6 +394,7 @@ it('preserves explicit unsafe TLS verification values through environment loadin
     }
 })->with([
     'disabled flag' => ['false', false],
+    'explicit empty flag' => ['', ''],
     'ambiguous numeric flag' => ['0', '0'],
     'malformed flag' => ['private-db-config-marker', 'private-db-config-marker'],
     'enabled flag' => ['true', true],
@@ -443,3 +428,149 @@ it('preserves local and testing SQLite configuration without requiring productio
         ->and($output)->toContain('skipped')
         ->and(config('database.default'))->toBe('sqlite');
 })->with(['local', 'testing']);
+
+it('rejects ambiguous network addresses and connection initialization overrides', function (string $setting, string $label, mixed $value): void {
+    $key = 'database.connections.mysql.'.$setting;
+    config([$key => $value]);
+
+    [$status, $output] = runProductionDatabaseCheck();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain($label)
+        ->not->toContain('private-db-edge-marker')
+        ->and(config($key))->toBe($value);
+})->with([
+    'hexadecimal IPv4 alias' => ['host', 'DB_HOST', '0x7f000001'],
+    'mixed numeric IPv4 alias' => ['host', 'DB_HOST', '0x7f.0.0.1'],
+    'octal IPv4 alias' => ['host', 'DB_HOST', '0177.0.0.1'],
+    'short IPv4 alias' => ['host', 'DB_HOST', '127.1'],
+    'expanded IPv6 unspecified address' => ['host', 'DB_HOST', '0:0:0:0:0:0:0:0'],
+    'mapped IPv4 unspecified address' => ['host', 'DB_HOST', '::ffff:0.0.0.0'],
+    'IPv4 broadcast address' => ['host', 'DB_HOST', '255.255.255.255'],
+    'mapped broadcast address' => ['host', 'DB_HOST', '::ffff:255.255.255.255'],
+    'IPv4 multicast address' => ['host', 'DB_HOST', '224.0.0.1'],
+    'mapped IPv4 multicast address' => ['host', 'DB_HOST', '::ffff:224.0.0.1'],
+    'IPv6 multicast address' => ['host', 'DB_HOST', 'ff02::1'],
+    'IPv6 zone identifier' => ['host', 'DB_HOST', 'fe80::1%private-db-edge-marker'],
+    'oversized DNS label' => ['host', 'DB_HOST', str_repeat('a', 64).'.example.test'],
+    'Windows drive as Unix socket' => ['unix_socket', 'DB_SOCKET', 'C:\\private-db-edge-marker.sock'],
+    'mixed network path as Unix socket' => ['unix_socket', 'DB_SOCKET', '/\\private-db-edge-marker/socket'],
+    'backslash within Unix socket' => ['unix_socket', 'DB_SOCKET', '/var/run/private-db-edge-marker\\socket'],
+    'oversized Unix socket' => ['unix_socket', 'DB_SOCKET', '/'.str_repeat('s', 4096)],
+    'oversized collation' => ['collation', 'DB_COLLATION', 'utf8mb4_'.str_repeat('c', 57)],
+    'table prefix override' => ['prefix', 'DB_PREFIX', 'private-db-edge-marker'],
+    'invalid null table prefix' => ['prefix', 'DB_PREFIX', null],
+    'index naming override' => ['prefix_indexes', 'DB_PREFIX', false],
+    'invalid null index naming' => ['prefix_indexes', 'DB_PREFIX', null],
+    'timezone override' => ['timezone', 'DB_CONNECTION_OVERRIDES', 'private-db-edge-marker'],
+    'transaction isolation override' => ['isolation_level', 'DB_CONNECTION_OVERRIDES', 'READ UNCOMMITTED'],
+    'server version override' => ['version', 'DB_CONNECTION_OVERRIDES', 'private-db-edge-marker'],
+]);
+
+it('recognizes equivalent IPv6 loopback spellings without treating private network aliases as local', function (string $host, bool $local): void {
+    config(['database.connections.mysql.host' => $host]);
+
+    [$status, $output] = runProductionDatabaseCheck();
+
+    expect($status)->toBe($local ? 0 : 1);
+
+    if (! $local) {
+        expect($output)->toContain('MYSQL_ATTR_SSL_CA', 'MYSQL_ATTR_SSL_VERIFY_SERVER_CERT');
+    }
+
+    expect($output)->not->toContain($host);
+})->with([
+    'expanded IPv6 loopback' => ['0:0:0:0:0:0:0:1', true],
+    'compressed equivalent loopback' => ['0::1', true],
+    'IPv4 private subnet' => ['192.168.1.10', false],
+    'IPv6 unique local address' => ['fd00::1', false],
+    'mapped IPv4 loopback is not a verified local form' => ['::ffff:127.0.0.1', false],
+    'DNS alias is not assumed to resolve locally' => ['db.localhost', false],
+]);
+
+it('rejects insecure or incomplete TLS options even for a local host', function (string $scenario): void {
+    requireProductionDatabaseMysqlOptions();
+
+    $options = match ($scenario) {
+        'explicit empty CA' => [Mysql::ATTR_SSL_CA => ''],
+        'explicit null CA' => [Mysql::ATTR_SSL_CA => null],
+        'explicit empty verification' => [Mysql::ATTR_SSL_VERIFY_SERVER_CERT => ''],
+        'explicit null verification' => [Mysql::ATTR_SSL_VERIFY_SERVER_CERT => null],
+        'disabled verification' => [Mysql::ATTR_SSL_VERIFY_SERVER_CERT => false],
+        'verification without CA' => [Mysql::ATTR_SSL_VERIFY_SERVER_CERT => true],
+        'CA with a mixed network separator' => [Mysql::ATTR_SSL_CA => '/\\private-db-edge-marker/ca.pem', Mysql::ATTR_SSL_VERIFY_SERVER_CERT => true],
+    };
+
+    config(['database.connections.mysql.options' => $options]);
+
+    [$status, $output] = runProductionDatabaseCheck();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('MYSQL_ATTR_SSL_CA')
+        ->not->toContain('private-db-edge-marker');
+})->with([
+    'explicit empty CA',
+    'explicit null CA',
+    'explicit empty verification',
+    'explicit null verification',
+    'disabled verification',
+    'verification without CA',
+    'CA with a mixed network separator',
+]);
+
+it('rejects additional unsafe PDO option mutations without exposing them', function (array $options): void {
+    config(['database.connections.mysql.options' => $options]);
+
+    [$status, $output] = runProductionDatabaseCheck();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('DB_OPTIONS')
+        ->not->toContain('private-db-edge-marker');
+})->with([
+    'persistent connection override' => [[PDO::ATTR_PERSISTENT => true]],
+    'warning-only error mode' => [[PDO::ATTR_ERRMODE => PDO::ERRMODE_WARNING]],
+    'ambiguous native prepares flag' => [[PDO::ATTR_EMULATE_PREPARES => 'false']],
+    'arbitrary option name' => [['private-db-edge-marker' => true]],
+    'arbitrary option value' => [[999999 => 'private-db-edge-marker']],
+]);
+
+it('returns fixed diagnostics when filesystem restrictions prevent CA inspection', function (): void {
+    requireProductionDatabaseMysqlOptions();
+
+    $ca = tempnam(sys_get_temp_dir(), 'private-db-edge-marker-');
+    expect($ca)->toBeString();
+
+    try {
+        $script = <<<'PHP'
+        require 'vendor/autoload.php';
+        $profile = Tests\Support\ProductionDatabaseFixture::configuration()['database.connections.mysql'];
+        $profile['host'] = 'db.example.test';
+        $profile['options'] = [
+            Pdo\Mysql::ATTR_SSL_CA => $argv[1],
+            Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT => true,
+        ];
+        $repository = new Illuminate\Config\Repository([
+            'database' => ['default' => 'mysql', 'connections' => ['mysql' => $profile]],
+            'session' => ['connection' => null],
+        ]);
+        $validator = new App\Services\ProductionDatabaseConfiguration($repository);
+        ini_set('display_errors', 'stderr');
+        error_reporting(E_ALL);
+        if (ini_set('open_basedir', getcwd()) === false) {
+            exit(2);
+        }
+        echo json_encode($validator->violations(), JSON_THROW_ON_ERROR);
+        PHP;
+
+        $process = new Process([PHP_BINARY, '-r', $script, $ca], base_path());
+        $process->mustRun();
+
+        $violations = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+
+        expect(array_keys($violations))->toBe(['MYSQL_ATTR_SSL_CA'])
+            ->and($process->getOutput())->not->toContain($ca)
+            ->and($process->getErrorOutput())->toBe('');
+    } finally {
+        unlink($ca);
+    }
+});

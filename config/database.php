@@ -65,7 +65,7 @@ return [
                 Mysql::ATTR_LOCAL_INFILE => false,
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
                 Mysql::ATTR_SSL_VERIFY_SERVER_CERT => env('MYSQL_ATTR_SSL_VERIFY_SERVER_CERT'),
-            ], static fn (mixed $value): bool => $value !== null && $value !== '') : [],
+            ], static fn (mixed $value): bool => $value !== null) : [],
         ],
 
         'mariadb' => [

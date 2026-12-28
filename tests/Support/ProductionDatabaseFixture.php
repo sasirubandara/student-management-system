@@ -15,7 +15,18 @@ class ProductionDatabaseFixture
     {
         $database = config('database');
 
-        config([
+        config(self::configuration());
+
+        try {
+            return $callback();
+        } finally {
+            config(['database' => $database]);
+        }
+    }
+
+    public static function configuration(): array
+    {
+        return [
             'database.default' => 'mysql',
             'database.connections.mysql' => [
                 'driver' => 'mysql',
@@ -34,13 +45,7 @@ class ProductionDatabaseFixture
                 'engine' => 'InnoDB',
                 'options' => [],
             ],
-        ]);
-
-        try {
-            return $callback();
-        } finally {
-            config(['database' => $database]);
-        }
+        ];
     }
 
     public static function check(array $options = []): int

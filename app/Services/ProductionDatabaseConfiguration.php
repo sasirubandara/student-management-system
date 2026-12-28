@@ -33,7 +33,7 @@ class ProductionDatabaseConfiguration
 
         $host = $connection['host'] ?? null;
         $socket = $connection['unix_socket'] ?? null;
-        $local = in_array($host, ['localhost', '127.0.0.1', '::1'], true);
+        $local = $this->localHost($host);
         $database = $connection['database'] ?? null;
         $username = $connection['username'] ?? null;
         $password = $connection['password'] ?? null;
@@ -69,7 +69,7 @@ class ProductionDatabaseConfiguration
             $violations['DB_PASSWORD'] = 'Supply a nonblank database password without null bytes.';
         }
 
-        if ($socket !== null && $socket !== '' && (! $local || ! $this->absolutePath($socket))) {
+        if ($socket !== null && $socket !== '' && (! $local || ! $this->unixSocketPath($socket))) {
             $violations['DB_SOCKET'] = 'Use an absolute Unix socket path only with a local database host.';
         }
 
@@ -77,7 +77,7 @@ class ProductionDatabaseConfiguration
             $violations['DB_CHARSET'] = 'Use the utf8mb4 database character set.';
         }
 
-        if (! is_string($collation) || ! preg_match('/\Autf8mb4_[a-z0-9_]+\z/', $collation)) {
+        if (! is_string($collation) || ! preg_match('/\Autf8mb4_[a-z0-9_]{1,56}\z/', $collation)) {
             $violations['DB_COLLATION'] = 'Use a compatible utf8mb4 database collation.';
         }
 
@@ -97,6 +97,15 @@ class ProductionDatabaseConfiguration
             $violations['DB_READ_WRITE'] = 'Remove unvalidated read and write connection overrides.';
         }
 
+        if ((array_key_exists('prefix', $connection) && $connection['prefix'] !== '')
+            || (array_key_exists('prefix_indexes', $connection) && $connection['prefix_indexes'] !== true)) {
+            $violations['DB_PREFIX'] = 'Keep the application database table and index naming defaults.';
+        }
+
+        if (array_intersect(['timezone', 'isolation_level', 'version'], array_keys($connection)) !== []) {
+            $violations['DB_CONNECTION_OVERRIDES'] = 'Remove custom database connection initialization and version overrides.';
+        }
+
         return [...$violations, ...$this->optionViolations($connection['options'] ?? null, ! $local)];
     }
 
@@ -107,12 +116,47 @@ class ProductionDatabaseConfiguration
         }
 
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return ! in_array($host, ['0.0.0.0', '::'], true)
-                && inet_pton($host) !== str_repeat("\0", 16);
+            $address = inet_pton($host);
+
+            if ($address === false) {
+                return false;
+            }
+
+            // Reject unspecified, broadcast and multicast addresses, including
+            // IPv4-mapped IPv6 forms of those addresses.
+            if (strlen($address) === 16 && str_starts_with($address, str_repeat("\0", 10)."\xff\xff")) {
+                $address = substr($address, 12);
+            }
+
+            if (strlen($address) === 4) {
+                return $address !== str_repeat("\0", 4)
+                    && $address !== str_repeat("\xff", 4)
+                    && (ord($address[0]) < 224 || ord($address[0]) > 239);
+            }
+
+            return $address !== str_repeat("\0", 16) && ord($address[0]) !== 255;
         }
 
-        return ! preg_match('/\A[0-9.]+\z/', $host)
+        // Reject alternate numeric IP notation rather than delegating its
+        // interpretation to the platform resolver.
+        return ! preg_match('/\A(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*\z/i', $host)
             && preg_match('/\A[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\z/', $host) === 1;
+    }
+
+    private function localHost(mixed $host): bool
+    {
+        if (! is_string($host)) {
+            return false;
+        }
+
+        if (in_array($host, ['localhost', '127.0.0.1'], true)) {
+            return true;
+        }
+
+        // Recognize equivalent IPv6 loopback spellings without trusting
+        // DNS aliases or treating other private addresses as local.
+        return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+            && inet_pton($host) === inet_pton('::1');
     }
 
     private function validPort(mixed $port): bool
@@ -126,10 +170,23 @@ class ProductionDatabaseConfiguration
 
     private function absolutePath(mixed $path): bool
     {
-        return is_string($path) && $path !== ''
+        return is_string($path) && $path !== '' && strlen($path) <= 4096
             && ! preg_match('/[\x00-\x1f\x7f;]/', $path)
-            && (str_starts_with($path, '/') || preg_match('~\A[a-zA-Z]:[/\\\\]~', $path) === 1)
-            && ! str_starts_with($path, '//');
+            && ! preg_match('~\A[/\\\\]{2}~', $path)
+            && (str_starts_with($path, '/') || preg_match('~\A[a-zA-Z]:[/\\\\]~', $path) === 1);
+    }
+
+    private function unixSocketPath(mixed $path): bool
+    {
+        return $this->absolutePath($path) && str_starts_with($path, '/')
+            && ! str_contains($path, '\\');
+    }
+
+    private function readableCaFile(mixed $path): bool
+    {
+        // PHP filesystem warnings (e.g. open_basedir) may include the entire
+        // confidential path. Return a fixed configuration violation instead.
+        return $this->absolutePath($path) && @is_file($path) && @is_readable($path);
     }
 
     /**
@@ -167,10 +224,11 @@ class ProductionDatabaseConfiguration
 
         $ca = $mysqlAvailable ? ($options[Mysql::ATTR_SSL_CA] ?? null) : null;
         $verify = $mysqlAvailable ? ($options[Mysql::ATTR_SSL_VERIFY_SERVER_CERT] ?? null) : null;
-        $tlsConfigured = $ca !== null || $verify !== null;
+        $tlsConfigured = $mysqlAvailable && (array_key_exists(Mysql::ATTR_SSL_CA, $options)
+            || array_key_exists(Mysql::ATTR_SSL_VERIFY_SERVER_CERT, $options));
 
         if ($remote || $tlsConfigured) {
-            if (! $this->absolutePath($ca) || ! is_file($ca) || ! is_readable($ca)) {
+            if (! $this->readableCaFile($ca)) {
                 $violations['MYSQL_ATTR_SSL_CA'] = 'Configure an absolute readable CA certificate file for MySQL TLS.';
             }
 
