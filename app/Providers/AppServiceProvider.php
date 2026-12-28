@@ -2,12 +2,14 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\ConfidentialAuthenticationThrottle;
 use App\Http\Middleware\EnforceProductionCsrf;
 use App\Services\ProductionSessionConfiguration;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -23,6 +25,7 @@ class AppServiceProvider extends ServiceProvider
     {
         // Preserve Laravel's registered middleware identity and its route ordering.
         $this->app->bind(PreventRequestForgery::class, EnforceProductionCsrf::class);
+        $this->app->bind(ThrottleRequests::class, ConfidentialAuthenticationThrottle::class);
 
         $session = $this->app->make(ProductionSessionConfiguration::class);
 

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\User;
 use App\Services\ProductionConfigurationValidator;
 use Dotenv\Dotenv;
 use Illuminate\Cache\CacheManager;
@@ -7,6 +8,8 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter as RateLimiterFacade;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\Process\Process;
@@ -487,6 +490,12 @@ it('shares named authentication quotas across independent database cache reposit
     $this->postJson('https://student-management.example.test/__production-cache-other-probe', $input)
         ->assertOk();
 
+    $this->travel(60)->seconds();
+    RateLimiterFacade::swap($first);
+    $this->postJson('https://student-management.example.test/__production-cache-probe', $input)
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Remaining', '4');
+
     $keys = DB::table('cache')->pluck('key');
     expect($keys)->not->toBeEmpty();
     foreach ($keys as $key) {
@@ -543,10 +552,294 @@ it('does not continue a throttled request when its shared database cache is unav
         return response()->json(['accepted' => true]);
     })->middleware('throttle:'.$name);
 
-    $this->withoutExceptionHandling();
-    expect(fn () => $this->postJson('https://student-management.example.test/__production-cache-failure-probe', [
-        'email' => 'private-cache-probe@example.test',
-    ]))->toThrow(QueryException::class);
+    Log::spy();
 
-    expect($invocations)->toBe(0);
+    $response = $this->postJson('https://student-management.example.test/__production-cache-failure-probe', [
+        'email' => 'private-cache-probe@example.test',
+    ])->assertStatus(503)
+        ->assertExactJson(['message' => 'Authentication temporarily unavailable.'])
+        ->assertDontSee('unavailable_cache_probe')
+        ->assertDontSee('SQLSTATE');
+
+    expect($response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($invocations)->toBe(0);
+
+    Log::shouldHaveReceived('warning')->with('Authentication rate limiter unavailable.', [
+        'limiter' => $name,
+        'stage' => 'admission',
+    ])->once();
+    Log::shouldNotHaveReceived('error');
 })->with(['login', 'api-token']);
+
+it('rejects store-level overrides that bypass centralized cache security policy', function (string $setting, string $label, mixed $value): void {
+    $key = 'cache.stores.database.'.$setting;
+    config([$key => $value]);
+
+    [$status, $output] = runProductionCacheCheck();
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain($label)
+        ->not->toContain('private-cache-edge-marker')
+        ->and(config($key))->toBe($value);
+})->with([
+    'different store namespace' => ['prefix', 'CACHE_PREFIX', 'private-cache-edge-marker:'],
+    'empty store namespace' => ['prefix', 'CACHE_PREFIX', ''],
+    'null store namespace' => ['prefix', 'CACHE_PREFIX', null],
+    'same store namespace still creates a second source' => ['prefix', 'CACHE_PREFIX', 'sms-prod-campus-a:'],
+    'object deserialization enabled' => ['serializable_classes', 'CACHE_SERIALIZABLE_CLASSES', true],
+    'object deserialization allowlist' => ['serializable_classes', 'CACHE_SERIALIZABLE_CLASSES', ['private-cache-edge-marker']],
+    'null object deserialization policy' => ['serializable_classes', 'CACHE_SERIALIZABLE_CLASSES', null],
+    'duplicate deserialization policy' => ['serializable_classes', 'CACHE_SERIALIZABLE_CLASSES', false],
+    'zero default lock timeout' => ['lock_timeout', 'DB_CACHE_LOCK_POLICY', 0],
+    'arbitrary lock timeout' => ['lock_timeout', 'DB_CACHE_LOCK_POLICY', 'private-cache-edge-marker'],
+    'disabled lock cleanup' => ['lock_lottery', 'DB_CACHE_LOCK_POLICY', [0, 100]],
+    'malformed lock cleanup' => ['lock_lottery', 'DB_CACHE_LOCK_POLICY', 'private-cache-edge-marker'],
+]);
+
+it('rejects ambiguous namespace boundaries and accepts their canonical limits', function (string $prefix, bool $valid): void {
+    config(['cache.prefix' => $prefix]);
+
+    [$status, $output] = runProductionCacheCheck();
+
+    expect($status)->toBe($valid ? 0 : 1)
+        ->and($output)->not->toContain('private-cache-edge-marker');
+
+    if (! $valid) {
+        expect($output)->toContain('CACHE_PREFIX');
+    }
+})->with([
+    'minimum bounded namespace' => ['ab:', true],
+    'maximum bounded namespace' => [str_repeat('a', 63).':', true],
+    'too short namespace' => ['a:', false],
+    'repeated interior separator' => ['sms--prod:', false],
+    'mixed adjacent separators' => ['sms-_prod:', false],
+    'multiple terminal separators' => ['sms-prod::', false],
+    'null-byte namespace' => ["private-cache-edge-marker\0:", false],
+    'unicode lookalike namespace' => ['sms-prod－', false],
+]);
+
+it('preserves account quota expiry across independently resolved database-backed limiters', function (string $name): void {
+    useIsolatedDatabaseCache();
+    $this->freezeSecond();
+
+    $callback = app(RateLimiter::class)->limiter($name);
+    $first = new RateLimiter((new CacheManager(app()))->store('database'));
+    $second = new RateLimiter((new CacheManager(app()))->store('database'));
+    $first->for($name, $callback);
+    $second->for($name, $callback);
+
+    Route::post('/__production-cache-account-probe', fn () => response()->json(['accepted' => true]))
+        ->middleware('throttle:'.$name);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30']);
+    $input = ['email' => 'private-cache-account@example.test'];
+    RateLimiterFacade::swap($first);
+    for ($attempt = 0; $attempt < 5; $attempt++) {
+        $this->postJson('https://student-management.example.test/__production-cache-account-probe', $input)->assertOk();
+    }
+
+    $this->travel(60)->seconds();
+    RateLimiterFacade::swap($second);
+    for ($attempt = 0; $attempt < 5; $attempt++) {
+        $this->postJson('https://student-management.example.test/__production-cache-account-probe', $input)->assertOk();
+    }
+
+    $this->travel(60)->seconds();
+    RateLimiterFacade::swap($first);
+    $this->postJson('https://student-management.example.test/__production-cache-account-probe', $input)
+        ->assertTooManyRequests()
+        ->assertHeader('X-RateLimit-Limit', '10')
+        ->assertHeader('Retry-After', '480');
+
+    $this->travel(479)->seconds();
+    $this->postJson('https://student-management.example.test/__production-cache-account-probe', $input)
+        ->assertTooManyRequests()
+        ->assertHeader('Retry-After', '1');
+
+    $this->travel(1)->second();
+    RateLimiterFacade::swap($second);
+    $this->postJson('https://student-management.example.test/__production-cache-account-probe', $input)
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Remaining', '4');
+})->with(['login', 'api-token']);
+
+it('protects authentication from cache resolution errors without disclosing the configured values', function (string $key, string $value): void {
+    useIsolatedDatabaseCache();
+    config([$key => $value]);
+
+    RateLimiterFacade::clearResolvedInstance(RateLimiter::class);
+    app()->forgetInstance(RateLimiter::class);
+    Log::spy();
+
+    $invocations = 0;
+    Route::post('/__production-cache-resolution-probe', function () use (&$invocations) {
+        $invocations++;
+
+        return response()->json(['accepted' => true]);
+    })->middleware('throttle:login');
+
+    $response = $this->postJson('https://student-management.example.test/__production-cache-resolution-probe')
+        ->assertStatus(503)
+        ->assertExactJson(['message' => 'Authentication temporarily unavailable.'])
+        ->assertDontSee('private-cache-edge-marker');
+
+    expect($response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($invocations)->toBe(0);
+
+    Log::shouldHaveReceived('warning')->with('Authentication rate limiter unavailable.', [
+        'limiter' => 'login',
+        'stage' => 'admission',
+    ])->once();
+    Log::shouldNotHaveReceived('error');
+})->with([
+    'unknown limiter store' => ['cache.limiter', 'private-cache-edge-marker'],
+    'unknown database connection' => ['cache.stores.database.connection', 'private-cache-edge-marker'],
+]);
+
+/**
+ * Inject a failure at a specific point in the native limiter lifecycle without
+ * modifying the authentication policies or writing to a production backend.
+ */
+function installFailingAuthenticationLimiter(string $name, string $method): void
+{
+    $callback = app(RateLimiter::class)->limiter($name);
+    $limiter = Mockery::mock(RateLimiter::class, [(new CacheManager(app()))->store('database')])->makePartial();
+    $limiter->for($name, $callback);
+    $limiter->shouldReceive($method)->andThrow(new RuntimeException('private-cache-edge-marker'));
+    RateLimiterFacade::swap($limiter);
+}
+
+it('does not issue an API token if shared quota admission fails', function (string $method): void {
+    useIsolatedDatabaseCache();
+    $user = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+        'password' => Hash::make('SyntheticPassword123!'),
+    ]);
+    installFailingAuthenticationLimiter('api-token', $method);
+    Log::spy();
+
+    $response = $this->postJson('https://student-management.example.test/api/v1/auth/token', [
+        'email' => $user->email,
+        'password' => 'SyntheticPassword123!',
+    ])->assertStatus(503)
+        ->assertExactJson(['message' => 'Authentication temporarily unavailable.'])
+        ->assertJsonMissingPath('access_token')
+        ->assertDontSee('private-cache-edge-marker');
+
+    expect($response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($user->tokens()->count())->toBe(0);
+
+    Log::shouldHaveReceived('warning')->with('Authentication rate limiter unavailable.', [
+        'limiter' => 'api-token',
+        'stage' => 'admission',
+    ])->once();
+    Log::shouldNotHaveReceived('error');
+})->with(['tooManyAttempts', 'hit']);
+
+it('preserves a committed successful token response when only quota-header calculation fails', function (): void {
+    useIsolatedDatabaseCache();
+    $user = User::factory()->create([
+        'role' => User::ROLE_STAFF,
+        'is_active' => true,
+        'password' => Hash::make('SyntheticPassword123!'),
+    ]);
+    installFailingAuthenticationLimiter('api-token', 'retriesLeft');
+    Log::spy();
+
+    $response = $this->postJson('https://student-management.example.test/api/v1/auth/token', [
+        'email' => $user->email,
+        'password' => 'SyntheticPassword123!',
+    ])->assertCreated()
+        ->assertJsonPath('token_type', 'Bearer')
+        ->assertHeaderMissing('X-RateLimit-Limit')
+        ->assertHeaderMissing('X-RateLimit-Remaining')
+        ->assertDontSee('private-cache-edge-marker');
+
+    expect($response->json('access_token'))->toBeString()
+        ->and($user->tokens()->count())->toBe(1)
+        ->and(DB::table('cache')->count())->toBeGreaterThan(0);
+
+    Log::shouldHaveReceived('warning')->with('Authentication rate limiter unavailable.', [
+        'limiter' => 'api-token',
+        'stage' => 'response_headers',
+    ])->once();
+    Log::shouldNotHaveReceived('error');
+});
+
+it('does not replace a completed login redirect when only quota-header calculation fails', function (): void {
+    useIsolatedDatabaseCache();
+    installFailingAuthenticationLimiter('login', 'retriesLeft');
+    Log::spy();
+
+    $invocations = 0;
+    Route::post('/__production-cache-redirect-probe', function () use (&$invocations) {
+        $invocations++;
+
+        return redirect()->away('https://student-management.example.test/dashboard');
+    })->middleware('throttle:login');
+
+    $this->post('https://student-management.example.test/__production-cache-redirect-probe')
+        ->assertRedirect('https://student-management.example.test/dashboard')
+        ->assertHeaderMissing('X-RateLimit-Remaining');
+
+    expect($invocations)->toBe(1);
+    Log::shouldHaveReceived('warning')->with('Authentication rate limiter unavailable.', [
+        'limiter' => 'login',
+        'stage' => 'response_headers',
+    ])->once();
+});
+
+it('keeps authentication blocked if the confidential diagnostic logger is unavailable', function (): void {
+    useIsolatedDatabaseCache();
+    installFailingAuthenticationLimiter('login', 'tooManyAttempts');
+    Log::shouldReceive('warning')->once()->andThrow(new RuntimeException('private-cache-logger-marker'));
+
+    $invocations = 0;
+    Route::post('/__production-cache-logging-probe', function () use (&$invocations) {
+        $invocations++;
+
+        return response()->json(['accepted' => true]);
+    })->middleware('throttle:login');
+
+    $this->post('https://student-management.example.test/__production-cache-logging-probe')
+        ->assertStatus(503)
+        ->assertSee('Authentication temporarily unavailable.')
+        ->assertDontSee('private-cache-logger-marker');
+    expect($invocations)->toBe(0);
+});
+
+it('does not misclassify an unrelated controller failure as a rate limiter outage', function (): void {
+    useIsolatedDatabaseCache();
+    Log::spy();
+
+    Route::post('/__production-cache-controller-probe', function () {
+        throw new RuntimeException('synthetic-controller-failure');
+    })->middleware('throttle:login');
+
+    $this->withoutExceptionHandling();
+    expect(fn () => $this->postJson('https://student-management.example.test/__production-cache-controller-probe'))
+        ->toThrow(RuntimeException::class, 'synthetic-controller-failure');
+
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('retains native exception behavior for non-production or unrelated throttles', function (string $environment, string $middleware): void {
+    useIsolatedDatabaseCache();
+    config(['app.env' => $environment]);
+    $callback = app(RateLimiter::class)->limiter('login');
+    config(['cache.stores.database.table' => 'unavailable_cache_probe']);
+    $limiter = new RateLimiter((new CacheManager(app()))->store('database'));
+    $limiter->for('login', $callback);
+    RateLimiterFacade::swap($limiter);
+
+    Route::post('/__production-cache-native-probe', fn () => response()->json(['accepted' => true]))
+        ->middleware($middleware);
+
+    $this->withoutExceptionHandling();
+    expect(fn () => $this->postJson('https://student-management.example.test/__production-cache-native-probe'))
+        ->toThrow(QueryException::class);
+})->with([
+    'testing named limit' => ['testing', 'throttle:login'],
+    'production unrelated numeric limit' => ['production', 'throttle:5,1'],
+]);

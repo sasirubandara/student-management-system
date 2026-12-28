@@ -381,6 +381,59 @@ jobs:
             echo 'Production diagnostics exposed confidential cache configuration.'
             exit 1
           fi
+          # Validate additional resolved cache boundary values even when
+          # runtime environment settings attempt to replace them.
+          CACHE_STORE=failover CACHE_LIMITER=array CACHE_PREFIX= DB_CACHE_TABLE=sessions \
+            DB_CACHE_LOCK_CONNECTION=sqlite DB_CACHE_LOCK_TABLE=cache \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-production-ci: DB_CACHE_TABLE=cache \
+            DB_CACHE_LOCK_CONNECTION=null DB_CACHE_LOCK_TABLE=null \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected cached non-shared cache profile to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE CACHE_LIMITER CACHE_PREFIX DB_CACHE_TABLE DB_CACHE_LOCK_CONNECTION DB_CACHE_LOCK_TABLE; do
+            grep -Fq "$label" <<< "$output"
+          done
+
+          for limiter in false 0 '' private-cache-limiter-value; do
+            CACHE_LIMITER="$limiter" php artisan config:cache --no-interaction
+            if output="$(CACHE_LIMITER=database php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+              echo 'Expected invalid cached limiter to fail.'
+              exit 1
+            else
+              status=$?
+              test "$status" -eq 1
+            fi
+            grep -Fq 'CACHE_LIMITER' <<< "$output"
+            if [[ "$output" == *private-cache-limiter-value* || "$output" == *InvalidArgumentException* || "$output" == *SQLSTATE* ]]; then
+              echo 'Cached limiter diagnostics exposed configuration.'
+              exit 1
+            fi
+          done
+
+          # Prove that a real cached HTTP kernel resolves the registered
+          # authentication limiters against an isolated database cache.
+          APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
+            CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-cached-throttle: \
+            php artisan config:cache --no-interaction
+          if ! throttle_output="$(APP_CONFIG_CACHE="$runtime_cache" APP_ENV=testing CACHE_STORE=array \
+            CACHE_LIMITER=array CACHE_PREFIX=invalid php tests/Integration/Production/cache-throttle-cache.php 2>&1)"; then
+            echo 'Cached database authentication throttle verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached database authentication throttle verification passed.' <<< "$throttle_output"; then
+            echo 'Cached database authentication throttle verification did not reach completion.'
+            exit 1
+          fi
+          if [[ "$throttle_output" == *private-cache-probe* || "$throttle_output" == *SQLSTATE* || "$throttle_output" == *production.ERROR* ]]; then
+            echo 'Cached database throttle verification emitted confidential diagnostics.'
+            exit 1
+          fi
+          echo 'Cached database authentication throttle verification passed.'
           echo 'Cached production cache configuration verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
