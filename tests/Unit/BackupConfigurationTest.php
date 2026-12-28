@@ -5,6 +5,9 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Tests\Support\ProductionDatabaseFixture;
+use Tests\TestCase;
+
+uses(TestCase::class);
 
 beforeEach(function (): void {
     $this->backupFixture = realpath(sys_get_temp_dir()).'/sms-backup-'.Str::uuid();
