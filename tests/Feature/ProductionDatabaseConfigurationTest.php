@@ -9,6 +9,7 @@ use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionQueueFixture;
 use Tests\Support\ProductionSessionFixture;
+use Tests\Support\ProductionStorageFixture;
 
 /**
  * Exercise the configuration-only preflight without connecting to the
@@ -56,6 +57,7 @@ beforeEach(function (): void {
         ...ProductionDatabaseFixture::configuration(),
         ...ProductionCacheFixture::configuration(),
         ...ProductionQueueFixture::configuration(),
+        ...ProductionStorageFixture::configuration(),
     ]);
 });
 

@@ -9,6 +9,7 @@ use App\Services\AuditLogger;
 use App\Services\Documents\StudentDocumentFilename;
 use App\Services\Documents\StudentDocumentPath;
 use App\Services\NotificationService;
+use App\Services\PrivateFileAccess;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -54,8 +55,6 @@ class StudentDocumentController extends Controller
             ->whereKey($document->getKey())
             ->firstOrFail();
 
-        $disk = Storage::disk('student_documents');
-
         // Validate the stored path before accessing the private filesystem.
         abort_unless(
             StudentDocumentPath::isValid(
@@ -65,20 +64,17 @@ class StudentDocumentController extends Controller
             404
         );
 
-        // Return 404 if the physical file is missing.
-        abort_unless(
-            $disk->exists($document->file_path),
-            404
-        );
+        $stream = app(PrivateFileAccess::class)->open('student_documents', $document->file_path);
 
         // Force download instead of displaying the file in the browser.
-        return $disk->download(
-            $document->file_path,
+        return response()->streamDownload(
+            static fn () => PrivateFileAccess::send($stream),
             StudentDocumentFilename::sanitize(
                 $document->original_name
             ),
             [
                 'Content-Type' => 'application/octet-stream',
+                'Cache-Control' => 'private, no-store',
                 'X-Content-Type-Options' => 'nosniff',
             ]
         );

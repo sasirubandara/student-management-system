@@ -15,6 +15,7 @@ class ProductionConfigurationValidator
         private readonly ProductionDatabaseConfiguration $database,
         private readonly ProductionCacheConfiguration $cache,
         private readonly ProductionQueueConfiguration $queue,
+        private readonly ProductionPrivateStorageConfiguration $storage,
     ) {}
 
     public function isProduction(): bool
@@ -64,7 +65,7 @@ class ProductionConfigurationValidator
             $violations['SECURITY_TRUSTED_HOSTS'] = 'Configure only literal hostname aliases.';
         }
 
-        return [...$violations, ...$this->hsts->violations(), ...$this->session->violations(), ...$this->database->violations(), ...$this->cache->violations(), ...$this->queue->violations()];
+        return [...$violations, ...$this->hsts->violations(), ...$this->session->violations(), ...$this->database->violations(), ...$this->cache->violations(), ...$this->queue->violations(), ...$this->storage->violations()];
     }
 
     private function supportsCipher(mixed $cipher): bool

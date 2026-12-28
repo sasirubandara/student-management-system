@@ -507,7 +507,9 @@ function privateStorageDownload(array $record, User $actor): array
     }
 }
 
-it('preserves authorized downloads from normal isolated private files', function (string $type): void {
+it('preserves authorized downloads from normal isolated private files', function (string $type, string $environment): void {
+    config(['app.env' => $environment]);
+
     $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
     $this->actingAs($actor);
     $record = privateStorageAccessRecord($type, $actor);
@@ -530,7 +532,7 @@ it('preserves authorized downloads from normal isolated private files', function
     }
 
     expect($contents)->toBe('%PDF-1.4 synthetic private content');
-})->with(['document', 'report']);
+})->with(['document', 'report'])->with(['testing', 'production']);
 
 it('requires explicit private no-store caching on authorized student document downloads', function (): void {
     $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
@@ -609,13 +611,14 @@ it('returns confidential HTTP failures for storage resolution and read errors wi
         Storage::shouldReceive('disk')->andThrow(new RuntimeException('private-storage-read-marker'));
     } else {
         $disk = Mockery::mock(FilesystemAdapter::class);
-        Storage::shouldReceive('disk')->andReturn($disk);
+        Storage::shouldReceive('disk')->once()->andReturn($disk);
+        $disk->shouldReceive('path')->with('')->once()->andReturn(config('filesystems.disks.'.$record[0].'.root'));
 
         if ($operation === 'exists') {
-            $disk->shouldReceive('exists')->andThrow(new RuntimeException('private-storage-read-marker'));
+            $disk->shouldReceive('exists')->once()->andThrow(new RuntimeException('private-storage-read-marker'));
         } else {
-            $disk->shouldReceive('exists')->andReturnTrue();
-            $disk->shouldReceive('readStream', 'download')->andThrow(new RuntimeException('private-storage-read-marker'));
+            $disk->shouldReceive('exists')->once()->andReturnTrue();
+            $disk->shouldReceive('readStream')->once()->andThrow(new RuntimeException('private-storage-read-marker'));
         }
     }
 
@@ -627,3 +630,24 @@ it('returns confidential HTTP failures for storage resolution and read errors wi
 
     expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
 })->with(['document', 'report'])->with(['resolve', 'exists', 'read']);
+
+it('rejects a resolved production disk whose root no longer matches the approved configuration', function (string $type): void {
+    $actor = User::factory()->create(['role' => User::ROLE_STAFF, 'is_active' => true]);
+    $this->actingAs($actor);
+    $record = privateStorageAccessRecord($type, $actor);
+    config(['app.env' => 'production']);
+
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    Storage::shouldReceive('disk')->with($record[0])->once()->andReturn($disk);
+    $disk->shouldReceive('path')->with('')->once()->andReturn($this->privateStorageSandbox.'/outside');
+    $disk->shouldNotReceive('exists');
+    $disk->shouldNotReceive('readStream');
+    $disk->shouldNotReceive('download');
+
+    [$status, $message] = privateStorageDownload($record, $actor);
+
+    expect($status)->toBe(503)
+        ->and($message)->not->toContain($this->privateStorageSandbox);
+
+    expect(AuditLog::query()->where('event', 'reports.export.downloaded')->exists())->toBeFalse();
+})->with(['document', 'report']);

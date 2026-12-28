@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
 use App\Services\AuditLogger;
+use App\Services\PrivateFileAccess;
 use App\Services\Reports\ReportExportAccess;
 use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportPath;
@@ -13,7 +14,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
@@ -158,12 +158,7 @@ class ReportExportRequestController extends Controller
             404
         );
 
-        $disk = Storage::disk('local');
-
-        abort_unless($disk->exists($expectedPath), 404);
-
-        $stream = $disk->readStream($expectedPath);
-        abort_unless(is_resource($stream), 404);
+        $stream = app(PrivateFileAccess::class)->open('local', $expectedPath);
 
         try {
             abort_unless(ReportExportContent::validateStream($stream, $export->format), 404);
@@ -173,13 +168,7 @@ class ReportExportRequestController extends Controller
 
             $filename = 'academic-'.$export->report_type.'-report.'.$export->format;
             $response = response()->streamDownload(
-                static function () use ($stream): void {
-                    try {
-                        fpassthru($stream);
-                    } finally {
-                        fclose($stream);
-                    }
-                },
+                static fn () => PrivateFileAccess::send($stream),
                 $filename,
                 [
                     'Content-Type' => ReportExportContent::mimeType($export->format),

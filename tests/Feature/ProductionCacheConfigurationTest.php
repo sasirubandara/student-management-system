@@ -17,6 +17,7 @@ use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
 use Tests\Support\ProductionQueueFixture;
 use Tests\Support\ProductionSessionFixture;
+use Tests\Support\ProductionStorageFixture;
 
 function runProductionCacheCheck(array $options = ['--require-production' => true]): array
 {
@@ -56,6 +57,7 @@ beforeEach(function (): void {
         ...ProductionDatabaseFixture::configuration(),
         ...ProductionCacheFixture::configuration(),
         ...ProductionQueueFixture::configuration(),
+        ...ProductionStorageFixture::configuration(),
     ]);
 });
 
