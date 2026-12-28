@@ -1,0 +1,92 @@
+name: Backup MySQL Integration
+
+on:
+  push:
+    branches:
+      - feature/database-backup-recovery
+    paths:
+      - 'app/Services/Backup*.php'
+      - 'scripts/backup/**'
+      - 'tests/Integration/MySQL/backup-capture.php'
+      - 'config/backup.php'
+      - 'composer.lock'
+      - '.github/workflows/backup-mysql-integration.yml'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic_root_password
+          MYSQL_DATABASE: backup_integration_ci
+          MYSQL_USER: backup_ci
+          MYSQL_PASSWORD: synthetic_backup_test_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -psynthetic_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CI: 'true'
+      RUN_MYSQL_BACKUP_INTEGRATION: '1'
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: backup_integration_ci
+      DB_USERNAME: backup_ci
+      DB_PASSWORD: synthetic_backup_test_password
+      DB_URL: ''
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, posix
+          coverage: none
+          tools: composer:v2
+
+      - name: Verify MySQL client availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/bin/mysqldump ]]; then
+            sudo apt-get update
+            sudo apt-get install -y mysql-client
+          fi
+          /usr/bin/mysqldump --version
+
+      - name: Install locked Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Verify dependency audit
+        run: composer audit --locked
+
+      - name: Prepare disposable test environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      - name: Verify isolated MySQL snapshot capture
+        run: php tests/Integration/MySQL/backup-capture.php
