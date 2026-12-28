@@ -109,11 +109,19 @@ class ProductionQueueConfiguration
         return $violations;
     }
 
+    /**
+     * Normalize canonical decimal strings without concealing malformed values.
+     */
+    public static function normalizeRetryAfter(mixed $value): mixed
+    {
+        return is_string($value) && preg_match('/\A[1-9][0-9]{0,2}\z/', $value) === 1
+            ? (int) $value
+            : $value;
+    }
+
     private function validRetryAfter(mixed $value): bool
     {
-        if (is_string($value) && preg_match('/\A[1-9][0-9]{0,2}\z/', $value) === 1) {
-            $value = (int) $value;
-        }
+        $value = self::normalizeRetryAfter($value);
 
         return is_int($value) && $value >= self::MIN_RETRY_AFTER && $value <= self::MAX_RETRY_AFTER;
     }

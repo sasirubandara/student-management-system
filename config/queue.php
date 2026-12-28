@@ -1,12 +1,9 @@
 <?php
 
-$production = env('APP_ENV', 'production') === 'production';
-$databaseRetryAfter = env('DB_QUEUE_RETRY_AFTER', 90);
+use App\Services\ProductionQueueConfiguration;
 
-// Do not silently coerce malformed production values into valid-looking leases.
-if (is_string($databaseRetryAfter) && preg_match('/\A[1-9][0-9]{0,2}\z/', $databaseRetryAfter) === 1) {
-    $databaseRetryAfter = (int) $databaseRetryAfter;
-}
+$production = env('APP_ENV', 'production') === 'production';
+$databaseRetryAfter = ProductionQueueConfiguration::normalizeRetryAfter(env('DB_QUEUE_RETRY_AFTER', 90));
 
 return [
 

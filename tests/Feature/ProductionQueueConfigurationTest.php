@@ -2,7 +2,10 @@
 
 use App\Jobs\GenerateReportExport;
 use App\Services\ProductionConfigurationValidator;
+use App\Services\ProductionQueueWorkerRuntime;
 use Dotenv\Dotenv;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Queue\Worker;
 use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
@@ -478,17 +481,12 @@ it('passes the fresh synthetic production queue preflight without opening a data
 
 /**
  * Capture native worker startup without allowing any real worker loop or
- * job processing. The underlying test database remains isolated SQLite.
+ * job processing. Backend configuration is synthetic; the mock never connects.
  */
 function captureQueueWorkerStartup(): array
 {
-    config([
-        'database.default' => 'sqlite',
-        'cache.default' => 'array',
-        'cache.limiter' => 'array',
-    ]);
-
-    app('queue.worker');
+    app()->instance('cache.store', new Repository(new ArrayStore));
+    test()->mock(ProductionQueueWorkerRuntime::class, fn ($mock) => $mock->shouldReceive('supportsTimeouts')->andReturnTrue());
     $calls = new ArrayObject;
     $worker = Mockery::mock(Worker::class);
     $worker->shouldReceive('setName', 'setCache')->andReturnSelf();
@@ -509,7 +507,8 @@ function captureQueueWorkerStartup(): array
         '--queue' => 'report-exports',
         '--tries' => '1',
         '--timeout' => '60',
-        '--once' => true,
+        '--max-jobs' => '1',
+        '--stop-when-empty' => true,
         '--sleep' => '0',
     ]];
 }
@@ -568,6 +567,7 @@ it('preserves non-production short-timeout worker scenarios', function (): void 
 
     $status = Artisan::call('queue:work', array_replace($arguments, [
         '--queue' => 'testing-probe',
+        '--once' => true,
         '--timeout' => '10',
         '--tries' => '2',
     ]));
@@ -605,3 +605,146 @@ it('keeps the actual isolated database queue reservation until retry_after elaps
     $second->delete();
     expect(DB::table('jobs')->count())->toBe(0);
 });
+
+it('rejects the native one-shot worker mode in production because it cannot enforce daemon timeouts', function (): void {
+    [$calls, $arguments] = captureQueueWorkerStartup();
+
+    expect(Artisan::call('queue:work', [...$arguments, '--once' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('QUEUE_WORKER_MODE')
+        ->and($calls->count())->toBe(0);
+});
+
+it('rejects production workers without timeout signal support', function (): void {
+    [$calls, $arguments] = captureQueueWorkerStartup();
+    test()->mock(ProductionQueueWorkerRuntime::class, fn ($mock) => $mock->shouldReceive('supportsTimeouts')->andReturnFalse());
+
+    expect(Artisan::call('queue:work', $arguments))->toBe(1)
+        ->and(Artisan::output())->toContain('QUEUE_WORKER_SIGNALS')
+        ->and($calls->count())->toBe(0);
+});
+
+it('rejects production JSON worker output before any job can expose exception details', function (): void {
+    [$calls, $arguments] = captureQueueWorkerStartup();
+
+    expect(Artisan::call('queue:work', [...$arguments, '--json' => true]))->toBe(1)
+        ->and(Artisan::output())->toContain('QUEUE_WORKER_OUTPUT')
+        ->and($calls->count())->toBe(0);
+});
+
+it('rejects invalid worker prerequisites before resolving worker and cache services', function (array $overrides, string $label): void {
+    config($overrides);
+    test()->mock(ProductionQueueWorkerRuntime::class, fn ($mock) => $mock->shouldReceive('supportsTimeouts')->andReturnTrue());
+    $resolutions = 0;
+
+    foreach (['queue.worker', 'cache.store'] as $binding) {
+        app()->bind($binding, function () use (&$resolutions): never {
+            $resolutions++;
+
+            throw new RuntimeException('private-queue-resolution-marker');
+        });
+    }
+
+    expect(Artisan::call('queue:work', ['--timeout' => '60', '--tries' => '1']))->toBe(1)
+        ->and(Artisan::output())->toContain($label)
+        ->not->toContain('private-queue-resolution-marker')
+        ->and($resolutions)->toBe(0);
+})->with([
+    'invalid queue driver' => [['queue.default' => 'private-queue-config-marker'], 'QUEUE_CONNECTION'],
+    'invalid shared cache' => [['cache.default' => 'private-queue-config-marker'], 'CACHE_STORE'],
+    'invalid database' => [['database.connections.mysql.host' => 'private-queue-config-marker;port=1'], 'DB_HOST'],
+    'invalid retry lease' => [['queue.connections.database.retry_after' => 60], 'DB_QUEUE_RETRY_AFTER'],
+]);
+
+it('returns confidential diagnostics for an exception resolving native worker dependencies', function (string $binding): void {
+    [, $arguments] = captureQueueWorkerStartup();
+    app()->bind($binding, fn () => throw new RuntimeException('private-queue-startup-marker'));
+
+    expect(Artisan::call('queue:work', $arguments))->toBe(1)
+        ->and(Artisan::output())->toContain('QUEUE_WORKER_STARTUP')
+        ->not->toContain('private-queue-startup-marker')
+        ->not->toContain('RuntimeException');
+})->with(['queue.worker', 'cache.store']);
+
+it('returns confidential diagnostics when an exception escapes the native production worker', function (): void {
+    [, $arguments] = captureQueueWorkerStartup();
+    $worker = Mockery::mock(Worker::class);
+    $worker->shouldReceive('setName', 'setCache')->andReturnSelf();
+    $worker->shouldReceive('daemon')->once()->andThrow(new RuntimeException('private-queue-daemon-marker'));
+    app()->instance('queue.worker', $worker);
+
+    expect(Artisan::call('queue:work', $arguments))->toBe(1)
+        ->and(Artisan::output())->toContain('QUEUE_WORKER_STARTUP')
+        ->not->toContain('private-queue-daemon-marker')
+        ->not->toContain('RuntimeException');
+});
+
+it('uses the approved default connection and queue when worker options are omitted', function (): void {
+    [$calls, $arguments] = captureQueueWorkerStartup();
+    unset($arguments['connection'], $arguments['--queue'], $arguments['--timeout'], $arguments['--tries']);
+
+    expect(Artisan::call('queue:work', $arguments))->toBe(0)
+        ->and($calls->getArrayCopy())->toBe([['database', 'default', 60, 1]]);
+});
+
+it('uses the resolved database after-commit default for actual queue dispatch', function (string $mode): void {
+    config([
+        'database.default' => 'sqlite',
+        'queue.connections.database.connection' => 'sqlite',
+    ]);
+
+    $queue = Queue::connection('database');
+    $job = new GenerateReportExport(123);
+    expect($job->afterCommit)->toBeNull();
+
+    DB::beginTransaction();
+
+    try {
+        match ($mode) {
+            'push' => $queue->push($job, '', 'report-exports'),
+            'later' => $queue->later(60, $job, '', 'report-exports'),
+            'bulk' => $queue->bulk([$job, new GenerateReportExport(456)], '', 'report-exports'),
+        };
+
+        expect(DB::table('jobs')->count())->toBe(0);
+
+        DB::commit();
+    } catch (Throwable $exception) {
+        DB::rollBack();
+
+        throw $exception;
+    }
+
+    expect(DB::table('jobs')->where('queue', 'report-exports')->count())->toBe($mode === 'bulk' ? 2 : 1);
+})->with(['push', 'later', 'bulk']);
+
+it('discards queued dispatches when an enclosing transaction rolls back', function (bool $commitInner): void {
+    config([
+        'database.default' => 'sqlite',
+        'queue.connections.database.connection' => 'sqlite',
+    ]);
+
+    $queue = Queue::connection('database');
+    DB::beginTransaction();
+    DB::beginTransaction();
+
+    try {
+        $queue->push(new GenerateReportExport(123), '', 'report-exports');
+        expect(DB::table('jobs')->count())->toBe(0);
+
+        if ($commitInner) {
+            DB::commit();
+        } else {
+            DB::rollBack();
+        }
+
+        expect(DB::table('jobs')->count())->toBe(0);
+    } finally {
+        DB::rollBack();
+    }
+
+    expect(DB::table('jobs')->count())->toBe(0);
+
+    DB::transaction(fn () => $queue->push(new GenerateReportExport(456), '', 'report-exports'));
+
+    expect(DB::table('jobs')->count())->toBe(1);
+})->with(['inner commit then outer rollback' => [true], 'inner rollback then outer rollback' => [false]]);

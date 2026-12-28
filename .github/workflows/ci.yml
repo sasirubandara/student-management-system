@@ -32,7 +32,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, sqlite3, pdo_sqlite, pdo_mysql
+          extensions: mbstring, sqlite3, pdo_sqlite, pdo_mysql, pcntl
           coverage: none
           tools: composer:v2
 
@@ -463,6 +463,52 @@ jobs:
             exit 1
           fi
           echo 'Cached production queue configuration verification passed.'
+
+          # Prove cached native worker validation runs before resolving even a
+          # malformed cache backend. Neither command may contact a database.
+          CACHE_STORE=private-worker-cache-marker QUEUE_CONNECTION=private-worker-queue-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database QUEUE_CONNECTION=database timeout 15s php artisan queue:work database \
+            --queue=report-exports --timeout=60 --tries=1 --stop-when-empty 2>&1)"; then
+            echo 'Expected unsafe cached worker configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE QUEUE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-worker-* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached worker startup diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          php artisan config:cache --no-interaction
+          if output="$(timeout 15s php artisan queue:work database --queue=report-exports \
+            --timeout=60private-worker-timeout --tries=1 --stop-when-empty 2>&1)"; then
+            echo 'Expected invalid production worker options to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          grep -Fq 'QUEUE_WORKER_TIMEOUT' <<< "$output"
+          if [[ "$output" == *private-worker-* || "$output" == *SQLSTATE* ]]; then
+            echo 'Worker option diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          if ! worker_output="$(APP_ENV=testing QUEUE_CONNECTION=sync DB_QUEUE_RETRY_AFTER=0 DB_QUEUE_AFTER_COMMIT=false \
+            php tests/Integration/Production/queue-worker-cache.php 2>&1)"; then
+            echo 'Cached production worker startup verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production worker startup verification passed.' <<< "$worker_output"; then
+            echo 'Cached production worker startup verification did not reach completion.'
+            exit 1
+          fi
+          echo 'Cached production worker startup verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies
