@@ -5,8 +5,10 @@ namespace App\Console;
 use App\Services\ProductionSchedulerConfiguration;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
+use Illuminate\Console\Events\ScheduledTaskSkipped;
 use Illuminate\Console\Events\ScheduledTaskStarting;
 use Illuminate\Console\Scheduling\ScheduleRunCommand;
+use Illuminate\Console\Scheduling\ScheduledTaskSkipReason;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -53,6 +55,24 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
         return $this->taskFailed ? self::FAILURE : $status;
     }
 
+    protected function runSingleServerEvent($event)
+    {
+        if (! $this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction()) {
+            parent::runSingleServerEvent($event);
+
+            return;
+        }
+
+        if ($this->schedule->serverShouldRun($event, $this->startedAt)) {
+            $this->runEvent($event);
+
+            return;
+        }
+
+        $this->dispatcher->dispatch(new ScheduledTaskSkipped($event, ScheduledTaskSkipReason::RanOnAnotherServer));
+        $this->info('Scheduled task already claimed: '.$this->taskName($event));
+    }
+
     protected function runEvent($event)
     {
         if (! $this->laravel->make(ProductionSchedulerConfiguration::class)->isProduction()) {
@@ -61,17 +81,7 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
             return;
         }
 
-        // Only fixed task names are used in diagnostics. Command arguments and
-        // escaping exceptions may contain confidential configuration values.
-        $task = 'scheduled task';
-
-        foreach (['sanctum:prune-expired', 'reports:cleanup-exports', 'reports:redispatch-pending'] as $name) {
-            if (str_contains((string) $event->command, $name)) {
-                $task = $name;
-                break;
-            }
-        }
-
+        $task = $this->taskName($event);
         $start = microtime(true);
 
         try {
@@ -94,11 +104,33 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
 
         $this->taskFailed = true;
         $this->error('SCHEDULER_TASK_FAILED: '.$task);
-        $this->dispatcher->dispatch(new ScheduledTaskFailed(
-            $event,
-            new RuntimeException('Production scheduled task failed.'),
-            round(microtime(true) - $start, 2),
-        ));
-        Log::error('Production scheduled task failed.', ['task' => $task]);
+        // Neither a failing event listener nor an unavailable log transport
+        // may expose the original exception or prevent later due tasks.
+        try {
+            $this->dispatcher->dispatch(new ScheduledTaskFailed(
+                $event,
+                new RuntimeException('Production scheduled task failed.'),
+                round(microtime(true) - $start, 2),
+            ));
+        } catch (Throwable) {
+            $this->error('SCHEDULER_DIAGNOSTICS: Scheduled task failure notification unavailable.');
+        }
+
+        try {
+            Log::error('Production scheduled task failed.', ['task' => $task]);
+        } catch (Throwable) {
+            $this->error('SCHEDULER_DIAGNOSTICS: Scheduled task failure logging unavailable.');
+        }
+    }
+
+    private function taskName($event): string
+    {
+        foreach (['sanctum:prune-expired', 'reports:cleanup-exports', 'reports:redispatch-pending'] as $name) {
+            if (str_contains((string) $event->command, $name)) {
+                return $name;
+            }
+        }
+
+        return 'scheduled task';
     }
 }

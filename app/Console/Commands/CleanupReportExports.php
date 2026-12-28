@@ -3,7 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Models\ReportExportRequest;
+use App\Services\ProductionSchedulerConfiguration;
 use App\Services\Reports\ReportExportPath;
+use App\Services\Reports\ReportMaintenanceCoordinator;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,10 +22,30 @@ class CleanupReportExports extends Command
 
     private const STALE_AFTER_MINUTES = 30;
 
-    public function handle(): int
+    public function handle(ProductionSchedulerConfiguration $policy, ReportMaintenanceCoordinator $coordinator): int
     {
         try {
-            return $this->recover();
+            if (! $this->option('execute')) {
+                return $this->recover();
+            }
+
+            if ($policy->isProduction() && ($violations = $policy->maintenanceViolations(false)) !== []) {
+                foreach ($violations as $label => $message) {
+                    $this->error($label.': '.$message);
+                }
+
+                return self::FAILURE;
+            }
+
+            $status = $coordinator->run($this->recover(...));
+
+            if ($status === null) {
+                $this->info('Report maintenance is already running.');
+
+                return self::SUCCESS;
+            }
+
+            return $status;
         } catch (Throwable) {
             $this->error('REPORT_RECOVERY_FAILED: Report cleanup could not complete; verify database and private storage availability.');
 

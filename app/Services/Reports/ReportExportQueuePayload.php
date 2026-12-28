@@ -32,32 +32,33 @@ class ReportExportQueuePayload
             throw new RuntimeException('Unreadable report queue payload.');
         }
 
+        $hasIdentity = array_key_exists('report_export_request_id', $decoded);
+
         if (($decoded['data']['commandName'] ?? null) !== GenerateReportExport::class) {
+            if ($hasIdentity) {
+                throw new RuntimeException('Unexpected report queue identity.');
+            }
+
             return null;
         }
 
-        if (array_key_exists('report_export_request_id', $decoded)) {
-            $id = $decoded['report_export_request_id'];
+        // Verify newly generated metadata against the known integer property.
+        // Legacy payloads have no metadata, so use the same narrow parser.
+        $command = $decoded['data']['command'] ?? null;
+        $class = GenerateReportExport::class;
+        $header = 'O:'.strlen($class).':"'.$class.'":';
 
-            if (is_int($id) && $id > 0) {
-                return $id;
-            }
+        if (! is_string($command) || ! str_starts_with($command, $header)
+            || preg_match_all('/(?<=[;{}])s:15:"exportRequestId";i:([1-9][0-9]*);/', $command, $matches) !== 1) {
+            throw new RuntimeException('Unrecognized report queue identity.');
+        }
 
+        $id = filter_var($matches[1][0], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if ($id === false || ($hasIdentity && $decoded['report_export_request_id'] !== $id)) {
             throw new RuntimeException('Invalid report queue identity.');
         }
 
-        // Compatibility with jobs queued before the metadata was introduced.
-        // Match only the known integer property of this exact job type.
-        $command = $decoded['data']['command'] ?? null;
-
-        if (is_string($command) && preg_match('/(?:^|[;{}])s:15:"exportRequestId";i:([1-9][0-9]*);/', $command, $matches) === 1) {
-            $id = filter_var($matches[1], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-
-            if ($id !== false) {
-                return $id;
-            }
-        }
-
-        throw new RuntimeException('Unrecognized report queue identity.');
+        return $id;
     }
 }

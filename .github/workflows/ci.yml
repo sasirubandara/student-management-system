@@ -509,6 +509,37 @@ jobs:
             exit 1
           fi
           echo 'Cached production worker startup verification passed.'
+
+          # Prove the real cached scheduler command rejects unsafe prerequisites
+          # before inspecting or launching due tasks, despite safe runtime overrides.
+          CACHE_STORE=private-scheduler-cache-marker QUEUE_CONNECTION=private-scheduler-queue-marker \
+            php artisan config:cache --no-interaction
+          if output="$(CACHE_STORE=database QUEUE_CONNECTION=database timeout 15s php artisan schedule:run 2>&1)"; then
+            echo 'Expected unsafe cached scheduler configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in CACHE_STORE QUEUE_CONNECTION; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-scheduler-* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Cached scheduler diagnostics exposed confidential configuration.'
+            exit 1
+          fi
+
+          php artisan config:cache --no-interaction
+          if ! scheduler_output="$(APP_ENV=testing QUEUE_CONNECTION=sync CACHE_STORE=array \
+            php tests/Integration/Production/scheduler-cache.php 2>&1)"; then
+            echo 'Cached production scheduler verification process failed.'
+            exit 1
+          fi
+          if ! grep -Fxq 'Cached production scheduler verification passed.' <<< "$scheduler_output"; then
+            echo 'Cached production scheduler verification did not reach completion.'
+            exit 1
+          fi
+          echo 'Cached production scheduler verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

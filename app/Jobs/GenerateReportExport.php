@@ -23,7 +23,9 @@ use Throwable;
 
 class GenerateReportExport implements ShouldBeUnique, ShouldQueue
 {
-    use Queueable;
+    use Queueable {
+        __unserialize as private restoreQueuedProperties;
+    }
 
     public int $tries = 1;
 
@@ -42,6 +44,17 @@ class GenerateReportExport implements ShouldBeUnique, ShouldQueue
         $this->processingToken = (string) Str::uuid();
 
         $this->onQueue('report-exports');
+    }
+
+    public function __unserialize(array $values): void
+    {
+        $this->restoreQueuedProperties($values);
+
+        // Older payloads (and direct queue pushes) have no recorded lock
+        // owner. Never let such a job force-release a newer dispatch lock.
+        if (! is_string($this->uniqueLockOwner) || $this->uniqueLockOwner === '') {
+            $this->uniqueLockOwner = 'unowned-report-export';
+        }
     }
 
     public function uniqueId(): string

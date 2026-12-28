@@ -4,15 +4,13 @@ namespace App\Console\Commands;
 
 use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
-use App\Services\ProductionCacheConfiguration;
-use App\Services\ProductionQueueConfiguration;
-use App\Services\Reports\ReportExportQueuePayload;
+use App\Services\ProductionSchedulerConfiguration;
+use App\Services\Reports\ReportExportQueueIndex;
+use App\Services\Reports\ReportMaintenanceCoordinator;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -27,14 +25,12 @@ class RedispatchPendingReportExports extends Command
 
     private const BATCH_LIMIT = 100;
 
-    private const RECOVERY_LOCK_SECONDS = 1800;
-
-    public function handle(ProductionQueueConfiguration $queue, ProductionCacheConfiguration $cache): int
+    public function handle(ProductionSchedulerConfiguration $policy, ReportMaintenanceCoordinator $coordinator): int
     {
         try {
             if ($this->option('execute')) {
-                if ($queue->isProduction()) {
-                    $violations = [...$queue->violations(), ...$cache->violations()];
+                if ($policy->isProduction()) {
+                    $violations = $policy->maintenanceViolations(true);
 
                     if ($violations !== []) {
                         foreach ($violations as $label => $message) {
@@ -53,20 +49,15 @@ class RedispatchPendingReportExports extends Command
                     return self::FAILURE;
                 }
 
-                // Serialize manual and scheduled recovery invocations as well.
-                $lock = Cache::lock('reports:redispatch-pending:recovery', self::RECOVERY_LOCK_SECONDS);
+                $status = $coordinator->run($this->recover(...));
 
-                if (! $lock->get()) {
-                    $this->info('Report redispatch is already running.');
+                if ($status === null) {
+                    $this->info('Report maintenance is already running.');
 
                     return self::SUCCESS;
                 }
 
-                try {
-                    return $this->recover();
-                } finally {
-                    $lock->release();
-                }
+                return $status;
             }
 
             return $this->recover();
@@ -94,7 +85,8 @@ class RedispatchPendingReportExports extends Command
 
         // Outstanding jobs may remain queued longer than the unique lock's
         // lifetime. Read their identities once, including reserved jobs.
-        $outstanding = $this->outstandingRequestIds();
+        $outstanding = new ReportExportQueueIndex;
+        $outstanding->refresh();
         $unique = new UniqueLock(app(Repository::class));
         $dispatched = 0;
         $failures = 0;
@@ -106,7 +98,7 @@ class RedispatchPendingReportExports extends Command
                 break;
             }
 
-            if (isset($outstanding[$candidate->id])) {
+            if ($outstanding->contains($candidate->id)) {
                 continue;
             }
 
@@ -118,6 +110,16 @@ class RedispatchPendingReportExports extends Command
                 $acquired = $unique->acquire($job);
 
                 if (! $acquired) {
+                    continue;
+                }
+
+                // Refresh rows added since the initial scan after obtaining
+                // the shared job lock; do not enqueue newly outstanding work.
+                $outstanding->refresh();
+
+                if ($outstanding->contains($candidate->id)) {
+                    $unique->release($job);
+
                     continue;
                 }
 
@@ -154,28 +156,5 @@ class RedispatchPendingReportExports extends Command
         $this->line("Dispatch failures: {$failures}");
 
         return $failures > 0 ? self::FAILURE : self::SUCCESS;
-    }
-
-    /**
-     * @return array<int, true>
-     */
-    private function outstandingRequestIds(): array
-    {
-        $ids = [];
-        $jobs = DB::connection(config('queue.connections.database.connection'))
-            ->table('jobs')
-            ->where('queue', 'report-exports')
-            ->select(['id', 'payload'])
-            ->lazyById(self::BATCH_LIMIT);
-
-        foreach ($jobs as $job) {
-            $id = ReportExportQueuePayload::requestId($job->payload);
-
-            if ($id !== null) {
-                $ids[$id] = true;
-            }
-        }
-
-        return $ids;
     }
 }

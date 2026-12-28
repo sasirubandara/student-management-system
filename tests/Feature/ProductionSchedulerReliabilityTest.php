@@ -3,9 +3,15 @@
 use App\Jobs\GenerateReportExport;
 use App\Models\ReportExportRequest;
 use App\Models\User;
+use App\Services\ProductionDatabaseConfiguration;
 use App\Services\Reports\ReportExportPath;
+use App\Services\Reports\ReportExportQueueIndex;
+use App\Services\Reports\ReportExportQueuePayload;
+use App\Services\Reports\ReportMaintenanceCoordinator;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Repository;
+use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
@@ -14,6 +20,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -427,6 +434,8 @@ it('fails closed on unsafe production redispatch settings without starting repor
 it('returns confidential failure diagnostics when the recovery database scan fails', function (string $command, bool $execute): void {
     configureIsolatedSchedulerCache();
     config(['app.env' => 'production', ...ProductionQueueFixture::configuration()]);
+    // Simulate a verified database profile while exercising the isolated SQLite scan.
+    test()->mock(ProductionDatabaseConfiguration::class, fn ($mock) => $mock->shouldReceive('violations')->andReturn([]));
     Queue::fake();
     Storage::fake('local');
 
@@ -448,3 +457,331 @@ it('returns confidential failure diagnostics when the recovery database scan fai
     'redispatch dry run' => ['reports:redispatch-pending', false],
     'redispatch execution' => ['reports:redispatch-pending', true],
 ]);
+
+function configureIsolatedRecoveryQueue(): void
+{
+    configureIsolatedSchedulerCache();
+    config([
+        'queue.default' => 'database',
+        'queue.connections.database.connection' => 'sqlite',
+        'queue.connections.database.after_commit' => true,
+    ]);
+    app()->instance(CacheRepository::class, Cache::store('database'));
+}
+
+function oldPendingSchedulerExport(): ReportExportRequest
+{
+    $export = schedulerExport();
+    $export->forceFill(['created_at' => now()->subMinutes(15)])->save();
+
+    return $export;
+}
+
+it('coordinates manual cleanup and redispatch through the same owner-aware maintenance lease', function (): void {
+    configureIsolatedRecoveryQueue();
+    Storage::fake('local');
+    $pending = oldPendingSchedulerExport();
+    $stale = schedulerExport(['status' => ReportExportRequest::STATUS_PROCESSING, 'started_at' => now()->subHour()]);
+    $lock = Cache::store('database')->lock(ReportMaintenanceCoordinator::LOCK_KEY, ReportMaintenanceCoordinator::LOCK_SECONDS);
+
+    expect($lock->get())->toBeTrue();
+
+    try {
+        foreach (['reports:cleanup-exports', 'reports:redispatch-pending'] as $command) {
+            expect(Artisan::call($command, ['--execute' => true]))->toBe(0)
+                ->and(Artisan::output())->toContain('Report maintenance is already running.');
+            expect(Artisan::call($command))->toBe(0)
+                ->and(Artisan::output())->toContain('Dry run');
+        }
+
+        expect($stale->fresh()->status)->toBe(ReportExportRequest::STATUS_PROCESSING)
+            ->and($pending->fresh()->status)->toBe(ReportExportRequest::STATUS_PENDING)
+            ->and(DB::table('jobs')->count())->toBe(0);
+    } finally {
+        $lock->release();
+    }
+
+    $this->artisan('reports:cleanup-exports', ['--execute' => true])->assertSuccessful();
+    $this->artisan('reports:redispatch-pending', ['--execute' => true])->assertSuccessful();
+
+    expect($stale->fresh()->status)->toBe(ReportExportRequest::STATUS_FAILED)
+        ->and(DB::table('jobs')->count())->toBe(1);
+});
+
+it('releases the maintenance lease after an escaping operation failure', function (): void {
+    configureIsolatedRecoveryQueue();
+    $coordinator = app(ReportMaintenanceCoordinator::class);
+
+    expect(fn () => $coordinator->run(fn () => throw new RuntimeException('synthetic failure')))
+        ->toThrow(RuntimeException::class);
+
+    expect($coordinator->run(fn (): int => 0))->toBe(0);
+});
+
+it('does not release a replacement maintenance owner after the original lease expires', function (): void {
+    configureIsolatedRecoveryQueue();
+    $coordinator = app(ReportMaintenanceCoordinator::class);
+    $replacement = null;
+
+    expect($coordinator->run(function () use (&$replacement): int {
+        $this->travel(ReportMaintenanceCoordinator::LOCK_SECONDS + 1)->seconds();
+        $replacement = Cache::store('database')->lock(ReportMaintenanceCoordinator::LOCK_KEY, 60);
+        expect($replacement->get())->toBeTrue();
+
+        return 0;
+    }))->toBe(0);
+
+    try {
+        expect($coordinator->run(fn (): int => 0))->toBeNull();
+    } finally {
+        $replacement?->release();
+    }
+
+    expect($coordinator->run(fn (): int => 0))->toBe(0);
+});
+
+it('rejects unsafe production manual maintenance prerequisites without touching the database', function (string $command, array $overrides, string $label): void {
+    configureSyntheticSchedulerProfile();
+    config($overrides);
+    $connections = DB::getConnections();
+
+    [$status, $output] = schedulerCommandResult($command, ['--execute' => true]);
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain($label)
+        ->not->toContain('private-maintenance-marker')
+        ->and(DB::getConnections())->toBe($connections);
+})->with([
+    'cleanup database' => ['reports:cleanup-exports', ['database.connections.mysql.host' => 'private-maintenance-marker;port=1'], 'DB_HOST'],
+    'cleanup cache' => ['reports:cleanup-exports', ['cache.default' => 'private-maintenance-marker'], 'CACHE_STORE'],
+    'redispatch database' => ['reports:redispatch-pending', ['database.connections.mysql.host' => 'private-maintenance-marker;port=1'], 'DB_HOST'],
+    'redispatch cache' => ['reports:redispatch-pending', ['cache.default' => 'private-maintenance-marker'], 'CACHE_STORE'],
+]);
+
+it('writes only the internal identity metadata and recognizes the exact serialized report job', function (): void {
+    configureIsolatedRecoveryQueue();
+    $pending = oldPendingSchedulerExport();
+
+    GenerateReportExport::dispatch($pending->id);
+    $row = DB::table('jobs')->sole();
+    $payload = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+
+    expect($payload['report_export_request_id'])->toBe($pending->id)
+        ->and(ReportExportQueuePayload::requestId($row->payload))->toBe($pending->id);
+
+    unset($payload['report_export_request_id']);
+    expect(ReportExportQueuePayload::requestId(json_encode($payload, JSON_THROW_ON_ERROR)))->toBe($pending->id);
+
+    expect(ReportExportQueuePayload::requestId('{"data":{"commandName":"OtherJob"}}'))->toBeNull();
+});
+
+it('rejects malformed or inconsistent report queue identities without deserializing job content', function (string $variant): void {
+    $payload = [
+        'data' => [
+            'commandName' => GenerateReportExport::class,
+            'command' => serialize(new GenerateReportExport(123)),
+        ],
+        'report_export_request_id' => 123,
+    ];
+
+    switch ($variant) {
+        case 'mismatch':
+            $payload['report_export_request_id'] = 456;
+            break;
+        case 'string':
+            $payload['report_export_request_id'] = '123';
+            break;
+        case 'zero':
+            $payload['report_export_request_id'] = 0;
+            break;
+        case 'unrelated metadata':
+            $payload['data']['commandName'] = 'OtherJob';
+            break;
+        case 'wrong serialized class':
+            $payload['data']['command'] = 'O:8:"OtherJob":1:{s:15:"exportRequestId";i:123;}';
+            break;
+        case 'duplicate property':
+            $payload['data']['command'] = 'O:29:"App\\Jobs\\GenerateReportExport":2:{s:15:"exportRequestId";i:123;s:15:"exportRequestId";i:456;}';
+            break;
+        case 'overflow':
+            unset($payload['report_export_request_id']);
+            $payload['data']['command'] = 'O:29:"App\\Jobs\\GenerateReportExport":1:{s:15:"exportRequestId";i:99999999999999999999999999;}';
+            break;
+        case 'unreadable':
+            $payload['data']['command'] = 'private-payload-marker';
+            break;
+    }
+
+    expect(fn () => ReportExportQueuePayload::requestId(json_encode($payload, JSON_THROW_ON_ERROR)))
+        ->toThrow(RuntimeException::class);
+})->with(['mismatch', 'string', 'zero', 'unrelated metadata', 'wrong serialized class', 'duplicate property', 'overflow', 'unreadable']);
+
+it('fails closed for a malformed outstanding payload and releases the maintenance lock for a retry', function (): void {
+    configureIsolatedRecoveryQueue();
+    $pending = oldPendingSchedulerExport();
+    $row = DB::table('jobs')->insertGetId([
+        'queue' => 'report-exports',
+        'payload' => 'private-payload-marker',
+        'attempts' => 0,
+        'available_at' => now()->timestamp,
+        'created_at' => now()->timestamp,
+    ]);
+
+    [$status, $output] = schedulerCommandResult('reports:redispatch-pending', ['--execute' => true]);
+
+    expect($status)->toBe(1)
+        ->and($output)->toContain('REPORT_RECOVERY_FAILED')
+        ->not->toContain('private-payload-marker')
+        ->and(DB::table('jobs')->count())->toBe(1);
+
+    DB::table('jobs')->where('id', $row)->delete();
+    $this->artisan('reports:redispatch-pending', ['--execute' => true])->assertSuccessful();
+
+    expect(DB::table('jobs')->count())->toBe(1)
+        ->and($pending->fresh()->status)->toBe(ReportExportRequest::STATUS_PENDING);
+});
+
+it('preserves legacy reserved jobs after the unique dispatch lease expires', function (): void {
+    configureIsolatedRecoveryQueue();
+    $pending = oldPendingSchedulerExport();
+    GenerateReportExport::dispatch($pending->id);
+    $row = DB::table('jobs')->sole();
+    $payload = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
+    unset($payload['report_export_request_id']);
+
+    DB::table('jobs')->where('id', $row->id)->update([
+        'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
+        'reserved_at' => now()->timestamp,
+    ]);
+
+    $this->travel(11)->minutes();
+    $this->artisan('reports:redispatch-pending', ['--execute' => true])->assertSuccessful();
+
+    expect(DB::table('jobs')->count())->toBe(1);
+});
+
+it('refreshes the queue index as new report jobs are reserved or queued', function (): void {
+    configureIsolatedRecoveryQueue();
+    $first = oldPendingSchedulerExport();
+    $second = oldPendingSchedulerExport();
+    GenerateReportExport::dispatch($first->id);
+
+    $index = new ReportExportQueueIndex;
+    $index->refresh();
+    expect($index->contains($first->id))->toBeTrue()
+        ->and($index->contains($second->id))->toBeFalse();
+
+    GenerateReportExport::dispatch($second->id);
+    $index->refresh();
+
+    expect($index->contains($first->id))->toBeTrue()
+        ->and($index->contains($second->id))->toBeTrue();
+});
+
+it('skips a report job added after the recovery queue snapshot but before candidate dispatch', function (): void {
+    configureIsolatedRecoveryQueue();
+    $pending = oldPendingSchedulerExport();
+    $inserted = false;
+
+    DB::listen(function ($query) use ($pending, &$inserted): void {
+        if (! $inserted && str_contains(strtolower($query->sql), 'select') && str_contains($query->sql, 'report_export_requests')) {
+            $inserted = true;
+            Queue::connection('database')->push(new GenerateReportExport($pending->id), '', 'report-exports');
+        }
+    });
+
+    $this->artisan('reports:redispatch-pending', ['--execute' => true])->assertSuccessful();
+    expect($inserted)->toBeTrue()
+        ->and(DB::table('jobs')->count())->toBe(1);
+});
+
+it('never lets an ownerless legacy job or an expired owner release a successor unique lock', function (bool $legacy): void {
+    configureIsolatedRecoveryQueue();
+    $unique = new UniqueLock(Cache::store('database'));
+    $old = new GenerateReportExport(123);
+
+    if (! $legacy) {
+        expect($unique->acquire($old))->toBeTrue();
+        $this->travel(601)->seconds();
+    }
+
+    $restored = unserialize(serialize($old));
+    $replacement = new GenerateReportExport(123);
+    expect($unique->acquire($replacement))->toBeTrue();
+
+    try {
+        $unique->release($restored);
+        expect($unique->acquire(new GenerateReportExport(123)))->toBeFalse();
+    } finally {
+        $unique->release($replacement);
+    }
+
+    expect($unique->acquire(new GenerateReportExport(123)))->toBeTrue();
+})->with(['legacy without owner' => [true], 'expired recorded owner' => [false]]);
+
+it('releases a rolled-back native report dispatch lock and permits a later dispatch', function (): void {
+    configureIsolatedRecoveryQueue();
+    $pending = oldPendingSchedulerExport();
+    DB::beginTransaction();
+
+    try {
+        GenerateReportExport::dispatch($pending->id)->afterCommit();
+        expect(DB::table('jobs')->count())->toBe(0);
+    } finally {
+        DB::rollBack();
+    }
+
+    expect(DB::table('jobs')->count())->toBe(0);
+    GenerateReportExport::dispatch($pending->id)->afterCommit();
+
+    expect(DB::table('jobs')->count())->toBe(1);
+});
+
+it('keeps single-server skip diagnostics confidential even when a task summary contains private arguments', function (): void {
+    configureSyntheticSchedulerProfile();
+    $event = Mockery::mock(Event::class);
+    $event->command = 'unknown private-scheduler-summary-marker';
+    $event->onOneServer = true;
+    $event->shouldReceive('filtersPass')->andReturnTrue();
+    $event->shouldReceive('isRepeatable')->andReturnFalse();
+    $event->shouldReceive('getSummaryForDisplay')->andReturn('private-scheduler-summary-marker');
+    $event->shouldNotReceive('run');
+
+    $schedule = Mockery::mock(Schedule::class);
+    $schedule->shouldReceive('dueEvents')->once()->andReturn(collect([$event]));
+    $schedule->shouldReceive('serverShouldRun')->once()->andReturnFalse();
+    app()->instance(Schedule::class, $schedule);
+
+    expect(Artisan::call('schedule:run'))->toBe(0)
+        ->and(Artisan::output())->toContain('Scheduled task already claimed: scheduled task')
+        ->not->toContain('private-scheduler-summary-marker');
+});
+
+it('continues later due tasks when failure notification and logging themselves fail', function (): void {
+    configureSyntheticSchedulerProfile();
+    $failed = Mockery::mock(Event::class);
+    $failed->command = 'reports:cleanup-exports --execute';
+    $failed->shouldReceive('filtersPass')->andReturnTrue();
+    $failed->shouldReceive('isRepeatable')->andReturnFalse();
+    $failed->shouldReceive('run')->once()->andThrow(new RuntimeException('private-scheduler-task-marker'));
+
+    $next = Mockery::mock(Event::class);
+    $next->command = 'reports:redispatch-pending --execute';
+    $next->exitCode = 0;
+    $next->shouldReceive('filtersPass')->andReturnTrue();
+    $next->shouldReceive('isRepeatable')->andReturnFalse();
+    $next->shouldReceive('run')->once();
+
+    app('events')->listen(ScheduledTaskFailed::class, fn () => throw new RuntimeException('private-scheduler-listener-marker'));
+    Log::partialMock()->shouldReceive('error')->once()->andThrow(new RuntimeException('private-scheduler-log-marker'));
+
+    $schedule = Mockery::mock(Schedule::class);
+    $schedule->shouldReceive('dueEvents')->once()->andReturn(collect([$failed, $next]));
+    app()->instance(Schedule::class, $schedule);
+
+    expect(Artisan::call('schedule:run'))->toBe(1)
+        ->and(Artisan::output())->toContain('SCHEDULER_TASK_FAILED: reports:cleanup-exports')
+        ->toContain('SCHEDULER_DIAGNOSTICS')
+        ->toContain('Scheduled task completed: reports:redispatch-pending')
+        ->not->toContain('private-scheduler-');
+});
