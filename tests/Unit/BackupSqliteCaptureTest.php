@@ -101,9 +101,11 @@ it('refuses disabled and non-testing capture without invoking the consumer or cr
     config(['app.env' => $environment, 'backup.enabled' => $enabled]);
     $called = false;
 
-    expect(fn () => app(BackupSqliteCapture::class)->withSnapshot(function () use (&$called): void {
-        $called = true;
-    }))->toThrow(BackupCaptureException::class)
+    expect(function () use (&$called): void {
+        app(BackupSqliteCapture::class)->withSnapshot(function () use (&$called): void {
+            $called = true;
+        });
+    })->toThrow(BackupCaptureException::class)
         ->and($called)->toBeFalse()
         ->and(File::directories($this->snapshotFixture.'/backups'))->toBe([]);
 })->with([['testing', false], ['production', true], ['local', true]]);
@@ -122,7 +124,7 @@ it('cleans up the private stage when the consumer fails and does not expose the 
         app(BackupSqliteCapture::class)->withSnapshot(function (): never {
             throw new RuntimeException('private-consumer-marker');
         });
-        test()->fail('Expected confidential capture failure.');
+        $this->fail('Expected confidential capture failure.');
     } catch (BackupCaptureException $exception) {
         expect($exception->getMessage())->not->toContain('private-consumer-marker', $this->snapshotFixture)
             ->and($exception->getPrevious())->toBeNull();
@@ -138,7 +140,7 @@ it('rejects a corrupt synthetic source without exposing its contents or leaving 
 
     try {
         app(BackupSqliteCapture::class)->withSnapshot(fn () => throw new LogicException('consumer must not run'));
-        test()->fail('Expected confidential capture failure.');
+        $this->fail('Expected confidential capture failure.');
     } catch (BackupCaptureException $exception) {
         expect($exception->getMessage())->not->toContain('private-corrupt-source-marker', $this->snapshotFixture)
             ->and($exception->getPrevious())->toBeNull();
