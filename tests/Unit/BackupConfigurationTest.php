@@ -40,6 +40,7 @@ it('defaults to a disabled unscheduled backup profile without credentials or a d
 
     expect($defaults['enabled'])->toBeFalse()
         ->and($defaults['schedule_enabled'])->toBeFalse()
+        ->and($defaults['fixture_schedule_enabled'])->toBeFalse()
         ->and($defaults['source_connection'])->toBeNull()
         ->and($defaults['root'])->toBeNull()
         ->and($defaults['encryption_key'])->toBeNull();
@@ -254,3 +255,9 @@ it('accepts exact bounded canonical execution values', function (mixed $timeout,
 
     expect(app(BackupConfiguration::class)->violations())->toBe([]);
 })->with([[1, 1048576], ['3600', '107374182400']]);
+
+it('rejects malformed or non-testing fixture scheduler activation even with backups disabled', function (mixed $value, string $environment): void {
+    config(['backup.enabled' => false, 'backup.fixture_schedule_enabled' => $value, 'app.env' => $environment]);
+
+    expect(app(BackupConfiguration::class)->violations())->toHaveKey('BACKUP_FIXTURE_SCHEDULE_ENABLED');
+})->with([['true', 'testing'], [1, 'testing'], [true, 'production'], [true, 'local']]);

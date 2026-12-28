@@ -9,7 +9,8 @@ Both environment examples default to disabled backup and scheduling. Leave them 
 | Setting | Supported value |
 | --- | --- |
 | `BACKUP_ENABLED` | Boolean true/false; false by default. |
-| `BACKUP_SCHEDULE_ENABLED` | False only until guarded scheduling is implemented. |
+| `BACKUP_SCHEDULE_ENABLED` | False only; live scheduling is deliberately not registered. |
+| `BACKUP_FIXTURE_SCHEDULE_ENABLED` | False by default; explicit boolean true only in the testing environment to simulate a scheduler tick. |
 | `BACKUP_SOURCE_CONNECTION` | Explicitly the configured default connection: MySQL with the existing secure MySQL profile, or a canonical regular SQLite file in local/testing only. |
 | `BACKUP_ROOT` | Existing canonical absolute directory on a POSIX host, owned by the CLI effective user, mode 0700. Outside the project, storage, public, database, and configured local source roots; no source overlap or untrusted writable ancestors. The command does not create this directory. |
 | `BACKUP_ENCRYPTION_KEY` | A separately managed canonical base64-encoded 32-byte key, prefixed with `base64:`. Do not reuse a current or previous application encryption key. Keep the real value in the authorized secret mechanism, never source control. |
@@ -52,13 +53,14 @@ Tests construct and remove the fixture automatically. For a separately prepared 
 | Action | Example (replace FIXTURE and ID only with disposable fixture values) |
 | --- | --- |
 | Create | `php artisan backup:drill FIXTURE create` |
+| Simulated scheduler tick | `php artisan backup:drill FIXTURE scheduled-create` (separate fixture opt-in) |
 | Verify to disposable stage | `php artisan backup:drill FIXTURE verify --id=ID` |
 | Retention preview | `php artisan backup:drill FIXTURE preview --keep=2` |
 | Confirm retention | `php artisan backup:drill FIXTURE prune --keep=2 --confirm=ID` (repeat confirm in preview order) |
 | Interrupted-stage preview | `php artisan backup:drill FIXTURE interrupted-preview` |
 | Confirm interrupted cleanup | `php artisan backup:drill FIXTURE interrupted-cleanup --confirm=STAGE` |
 
-A nonblocking owner-only local POSIX flock serializes these fixture operations. It is not a distributed scheduler or a lease across hosts. Retention authenticates and verifies every managed candidate before presenting a preview, keeps at least one verified set, caps enumeration and sets (32), requires exact current preview confirmation and never targets foreign filenames. It orders by filesystem mtime with a deterministic set-ID tie-breaker; real retention policy, trusted timestamping and off-site durability need deployment review. A failed delete can leave a partial retention operation, but the kept sets are never selected. Interrupted drill stages are explicitly previewed and removed only if their names and flat contents match the managed schema, with no recursive deletion. Unknown or linked entries fail closed. The primitive capture stages have independent lifetimes; inspect any stranded capture stage offline after proving no capture process is active. Do not automate removal of unknown data.
+A nonblocking owner-only local POSIX flock serializes these fixture operations. The manually invoked simulated scheduler tick requires an additional fixture-only opt-in and verifies existing sets before skipping a recent good set (one-hour fixture interval) or creating a new one under the same lock. This is an exercise of the due/duplicate-prevention contract, not a deployment schedule. It is not a distributed scheduler or a lease across hosts. Retention authenticates and verifies every managed candidate before presenting a preview, keeps at least one verified set, caps enumeration and sets (32), requires exact current preview confirmation and never targets foreign filenames. It orders by filesystem mtime with a deterministic set-ID tie-breaker; real retention policy, trusted timestamping and off-site durability need deployment review. A failed delete can leave a partial retention operation, but the kept sets are never selected. Interrupted drill stages are explicitly previewed and removed only if their names and flat contents match the managed schema, with no recursive deletion. Unknown or linked entries fail closed. The primitive capture stages have independent lifetimes; inspect any stranded capture stage offline after proving no capture process is active. Do not automate removal of unknown data.
 
 Failures are confidential and bounded: operation names are fixed labels, no paths, credentials, student data, exception chains, raw process output or artifact metadata are logged; logging failure cannot change the recovery result. Temporary plaintext is owner-only and normally removed even on consumer failure; an interrupted process may leave private plaintext until explicit cleanup. Filesystem unlink is not secure erasure. Deadline checks bound cooperative work and the capture child has a timeout; synchronous callbacks, filesystem stalls, SQLite integrity checks and process cleanup are not hard real-time guarantees. Use isolated storage quotas, trusted mounts, OS-level process controls and an authorized operator. There are no public backup routes, downloads or scheduler registrations.
 
@@ -71,3 +73,7 @@ Failures are confidential and bounded: operation names are fixed labels, no path
 - Restore to a separate verified target, reconcile database relationships and document inventory, disable old sessions/tokens, queues and derived exports, check authorization and data integrity, and obtain operator approval before activation. Never overwrite the sole source or only good recovery set.
 - If restore verification fails, preserve the source and verified artifacts, stop activation, inspect fixed diagnostic status and recover using a known-good validated set. Do not delete the last known-good set or expose raw logs.
 
+
+## Measured verification checkpoint
+
+**Verified recovery checkpoint:** [Laravel CI #263](https://github.com/sasirubandara/student-management-system/actions/runs/52305552601) passed **4,581 tests, 26,157 assertions, zero failures (97.07 seconds)**. [Backup MySQL Integration #8](https://github.com/sasirubandara/student-management-system/actions/runs/52305552576) passed all **22 fixture checks**, including isolated capture and restore. These are synthetic test results, not production recovery performance or an RPO/RTO guarantee.

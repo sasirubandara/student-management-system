@@ -10,7 +10,7 @@ use Throwable;
 class BackupDrillCommand extends Command
 {
     protected $signature = 'backup:drill {fixture : Canonical disposable synthetic fixture directory}
-        {action : create, verify, preview, prune, interrupted-preview or interrupted-cleanup}
+        {action : create, scheduled-create, verify, preview, prune, interrupted-preview or interrupted-cleanup}
         {--id= : Managed recovery set identifier}
         {--keep=1 : Verified sets to retain (minimum one)}
         {--confirm=* : Exact identifiers from the current preview}';
@@ -30,6 +30,9 @@ class BackupDrillCommand extends Command
             switch ($this->argument('action')) {
                 case 'create':
                     $this->line($drill->create($fixture));
+                    break;
+                case 'scheduled-create':
+                    $this->line($drill->scheduledCreate($fixture) ?? 'No fixture recovery set is due.');
                     break;
                 case 'verify':
                     $drill->withRestored($fixture, (string) $this->option('id'), static fn (): bool => true);

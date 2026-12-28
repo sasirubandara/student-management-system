@@ -29,70 +29,98 @@ class BackupRecoveryDrill
 
     public function create(string $fixture): string
     {
-        return $this->withLease($fixture, 'create', function (string $root, int $deadline) use ($fixture): string {
-            $this->require($this->interruptedCandidates($root, $deadline) === []);
-            $this->assertPublicationCapacity($root, $deadline);
-            $id = bin2hex(random_bytes(16));
-            $stage = $this->stage($root, $stageIdentity);
-            $partial = $stage.'/artifact';
+        return $this->withLease($fixture, 'create', fn (string $root, int $deadline): string => $this->createWithinLease($fixture, $root, $deadline));
+    }
+
+    /**
+     * Simulate a scheduler tick only in a synthetic fixture. No scheduler
+     * registration or production scheduling is enabled by this method.
+     */
+    public function scheduledCreate(string $fixture): ?string
+    {
+        return $this->withLease($fixture, 'scheduled-create', function (string $root, int $deadline) use ($fixture): ?string {
+            $this->require($this->config->get('backup.fixture_schedule_enabled') === true);
+            $now = time();
+
+            $sets = $this->verifiedSets($root, $deadline);
+
+            if ($sets !== []) {
+                $latest = max($sets);
+                $this->require($latest <= $now);
+
+                if ($now - $latest < 3600) {
+                    return null;
+                }
+            }
+
+            return $this->createWithinLease($fixture, $root, $deadline);
+        });
+    }
+
+    private function createWithinLease(string $fixture, string $root, int $deadline): string
+    {
+        $this->require($this->interruptedCandidates($root, $deadline) === []);
+        $this->assertPublicationCapacity($root, $deadline);
+        $id = bin2hex(random_bytes(16));
+        $stage = $this->stage($root, $stageIdentity);
+        $partial = $stage.'/artifact';
+
+        try {
+            // Reserved transaction prevents competing SQLite writers while
+            // the isolated fixture's document inventory is captured.
+            $source = new SQLite3($fixture.'/source.sqlite', SQLITE3_OPEN_READWRITE);
+            $source->enableExceptions(true);
+            $source->busyTimeout(0);
 
             try {
-                // Reserved transaction prevents competing SQLite writers while
-                // the isolated fixture's document inventory is captured.
-                $source = new SQLite3($fixture.'/source.sqlite', SQLITE3_OPEN_READWRITE);
-                $source->enableExceptions(true);
-                $source->busyTimeout(0);
+                $source->exec('BEGIN IMMEDIATE');
 
-                try {
-                    $source->exec('BEGIN IMMEDIATE');
+                $this->capture->withSnapshot(function (string $database) use ($source, $fixture, $partial, $deadline, $id): void {
+                    $entries = $this->inventory($database, $deadline);
+                    $paths = [$database];
+                    $metadata = [['kind' => 'database', 'path' => '', 'student_id' => 0]];
+                    $observed = [];
 
-                    $this->capture->withSnapshot(function (string $database) use ($source, $fixture, $partial, $deadline, $id): void {
-                        $entries = $this->inventory($database, $deadline);
-                        $paths = [$database];
-                        $metadata = [['kind' => 'database', 'path' => '', 'student_id' => 0]];
-                        $observed = [];
+                    foreach ($entries as $entry) {
+                        $path = $this->document($fixture, $entry);
+                        $observed[$path] = $this->fileIdentity($path, 0600);
+                        $paths[] = $path;
+                        $metadata[] = ['kind' => 'document', 'path' => $entry['path'], 'student_id' => $entry['student_id']];
+                    }
 
-                        foreach ($entries as $entry) {
-                            $path = $this->document($fixture, $entry);
-                            $observed[$path] = $this->fileIdentity($path, 0600);
-                            $paths[] = $path;
-                            $metadata[] = ['kind' => 'document', 'path' => $entry['path'], 'student_id' => $entry['student_id']];
-                        }
+                    $key = $this->key();
 
-                        $key = $this->key();
+                    try {
+                        $manifest = $this->archive->write($partial, $id, $paths, $metadata, $key, $this->maximum(), $deadline);
+                        $this->require($this->archive->read($partial, null, $id, $key, $this->maximum(), $deadline) === $manifest);
+                    } finally {
+                        sodium_memzero($key);
+                    }
 
-                        try {
-                            $manifest = $this->archive->write($partial, $id, $paths, $metadata, $key, $this->maximum(), $deadline);
-                            $this->require($this->archive->read($partial, null, $id, $key, $this->maximum(), $deadline) === $manifest);
-                        } finally {
-                            sodium_memzero($key);
-                        }
+                    foreach ($entries as $index => $entry) {
+                        $path = $this->document($fixture, $entry);
+                        $this->require($this->fileIdentity($path, 0600) === $observed[$path]
+                            && $manifest[$index + 1]['size'] === $entry['size']
+                            && $this->archive->digest($path, $this->maximum(), $deadline) === $manifest[$index + 1]['sha256']);
+                    }
 
-                        foreach ($entries as $index => $entry) {
-                            $path = $this->document($fixture, $entry);
-                            $this->require($this->fileIdentity($path, 0600) === $observed[$path]
-                                && $manifest[$index + 1]['size'] === $entry['size']
-                                && $this->archive->digest($path, $this->maximum(), $deadline) === $manifest[$index + 1]['sha256']);
-                        }
-
-                        $this->require($entries === $this->readInventory($source, $deadline));
-                    });
-                } finally {
-                    $source->close();
-                }
-
-                // Do not publish before the snapshot service has completed
-                // its own plaintext cleanup and released the source lock.
-                $this->checkTime($deadline);
-                $target = $root.'/'.$id.'.smsbackup';
-                $this->require($this->directoryIdentity($stage) === $stageIdentity && @scandir($stage) === ['.', '..', 'artifact']);
-                $this->require(@lstat($target) === false && @rename($partial, $target));
-
-                return $id;
+                    $this->require($entries === $this->readInventory($source, $deadline));
+                });
             } finally {
-                $this->cleanStage($stage, ['artifact'], $stageIdentity);
+                $source->close();
             }
-        });
+
+            // Do not publish before the snapshot service has completed
+            // its own plaintext cleanup and released the source lock.
+            $this->checkTime($deadline);
+            $target = $root.'/'.$id.'.smsbackup';
+            $this->require($this->directoryIdentity($stage) === $stageIdentity && @scandir($stage) === ['.', '..', 'artifact']);
+            $this->require(@lstat($target) === false && @rename($partial, $target));
+
+            return $id;
+        } finally {
+            $this->cleanStage($stage, ['artifact'], $stageIdentity);
+        }
     }
 
     public function withRestored(string $fixture, string $id, Closure $consumer): mixed
@@ -329,6 +357,16 @@ class BackupRecoveryDrill
     private function retentionCandidates(string $root, int $keep, int $deadline): array
     {
         $this->require($keep >= 1 && $keep <= self::MAX_SETS);
+        $sets = $this->verifiedSets($root, $deadline);
+
+        // Stable tie-breaker for sets created in the same second.
+        uksort($sets, static fn (string $left, string $right): int => ($sets[$right] <=> $sets[$left]) ?: strcmp($right, $left));
+
+        return array_slice(array_keys($sets), $keep);
+    }
+
+    private function verifiedSets(string $root, int $deadline): array
+    {
         $sets = [];
         $enumerated = 0;
 
@@ -349,10 +387,7 @@ class BackupRecoveryDrill
             $sets[$id] = $identity['mtime'];
         }
 
-        // Stable tie-breaker for sets created in the same second.
-        uksort($sets, static fn (string $left, string $right): int => ($sets[$right] <=> $sets[$left]) ?: strcmp($right, $left));
-
-        return array_slice(array_keys($sets), $keep);
+        return $sets;
     }
 
     private function inventory(string $database, int $deadline): array

@@ -32,6 +32,12 @@ class BackupConfiguration
             $violations['BACKUP_SCHEDULE_ENABLED'] = 'Keep backup scheduling disabled until guarded scheduling is available.';
         }
 
+        $fixtureSchedule = $this->config->get('backup.fixture_schedule_enabled', false);
+
+        if (! is_bool($fixtureSchedule) || ($fixtureSchedule && $this->config->get('app.env') !== 'testing')) {
+            $violations['BACKUP_FIXTURE_SCHEDULE_ENABLED'] = 'Keep synthetic fixture scheduling disabled outside testing.';
+        }
+
         if (! $this->enabled()) {
             return $violations;
         }

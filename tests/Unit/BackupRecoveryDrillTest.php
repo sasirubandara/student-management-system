@@ -318,3 +318,18 @@ it('rejects an authenticated manifest with an invalid document path before relea
         ->and(File::directories($this->fixture.'/backups'))->toBe([])
         ->and(is_file($this->fixture.'/source.sqlite'))->toBeTrue();
 });
+
+it('simulates an opt-in scheduler tick under the same lease and avoids duplicate recent recovery sets', function (): void {
+    $service = app(BackupRecoveryDrill::class);
+    expect(fn () => $service->scheduledCreate($this->fixture))->toThrow(BackupCaptureException::class)
+        ->and(glob($this->fixture.'/backups/*.smsbackup'))->toBe([]);
+
+    config(['backup.fixture_schedule_enabled' => true]);
+    $id = $service->scheduledCreate($this->fixture);
+    expect($id)->toMatch('/\A[0-9a-f]{32}\z/')
+        ->and($service->scheduledCreate($this->fixture))->toBeNull()
+        ->and(glob($this->fixture.'/backups/*.smsbackup'))->toBe([$this->fixture.'/backups/'.$id.'.smsbackup']);
+
+    config(['app.env' => 'production']);
+    expect(fn () => $service->scheduledCreate($this->fixture))->toThrow(BackupCaptureException::class);
+});
