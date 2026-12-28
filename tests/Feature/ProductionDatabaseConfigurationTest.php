@@ -7,6 +7,7 @@ use Pdo\Mysql;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionQueueFixture;
 use Tests\Support\ProductionSessionFixture;
 
 /**
@@ -54,6 +55,7 @@ beforeEach(function (): void {
         ...ProductionSessionFixture::configuration(),
         ...ProductionDatabaseFixture::configuration(),
         ...ProductionCacheFixture::configuration(),
+        ...ProductionQueueFixture::configuration(),
     ]);
 });
 

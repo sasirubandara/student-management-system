@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionQueueFixture;
 use Tests\Support\ProductionSessionFixture;
 
 function runProductionCacheCheck(array $options = ['--require-production' => true]): array
@@ -54,6 +55,7 @@ beforeEach(function (): void {
         ...ProductionSessionFixture::configuration(),
         ...ProductionDatabaseFixture::configuration(),
         ...ProductionCacheFixture::configuration(),
+        ...ProductionQueueFixture::configuration(),
     ]);
 });
 
@@ -386,7 +388,13 @@ function freshProductionCachePreflight(array $overrides): array
                 'SESSION_EXPIRE_ON_CLOSE' => 'false',
                 'SESSION_PARTITIONED_COOKIE' => 'false',
                 'SESSION_COOKIE' => 'sms-cache-preflight-session',
-                'QUEUE_CONNECTION' => 'sync',
+                'QUEUE_CONNECTION' => 'database',
+                'DB_QUEUE_CONNECTION' => 'null',
+                'DB_QUEUE_TABLE' => 'jobs',
+                'DB_QUEUE' => 'default',
+                'DB_QUEUE_RETRY_AFTER' => '90',
+                'DB_QUEUE_AFTER_COMMIT' => 'true',
+                'QUEUE_FAILED_DRIVER' => 'database-uuids',
                 'MAIL_MAILER' => 'array',
                 'LOG_CHANNEL' => 'stderr',
                 'SECURITY_TRUSTED_PROXIES' => '',

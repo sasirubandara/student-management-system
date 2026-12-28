@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Process\Process;
 use Tests\Support\ProductionCacheFixture;
 use Tests\Support\ProductionDatabaseFixture;
+use Tests\Support\ProductionQueueFixture;
 use Tests\Support\ProductionSessionFixture;
 
 function runProductionQueueCheck(array $options = ['--require-production' => true]): array
@@ -50,24 +51,7 @@ beforeEach(function (): void {
         ...ProductionSessionFixture::configuration(),
         ...ProductionDatabaseFixture::configuration(),
         ...ProductionCacheFixture::configuration(),
-        'queue.default' => 'database',
-        'queue.connections.database' => [
-            'driver' => 'database',
-            'connection' => null,
-            'table' => 'jobs',
-            'queue' => 'default',
-            'retry_after' => 90,
-            'after_commit' => true,
-        ],
-        'queue.batching' => [
-            'database' => 'mysql',
-            'table' => 'job_batches',
-        ],
-        'queue.failed' => [
-            'driver' => 'database-uuids',
-            'database' => 'mysql',
-            'table' => 'failed_jobs',
-        ],
+        ...ProductionQueueFixture::configuration(),
     ]);
 });
 

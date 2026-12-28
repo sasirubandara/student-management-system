@@ -89,7 +89,10 @@ jobs:
           SESSION_EXPIRE_ON_CLOSE: 'false'
           SESSION_PARTITIONED_COOKIE: 'false'
           SESSION_COOKIE: 'sms-ci-session'
-          QUEUE_CONNECTION: sync
+          QUEUE_CONNECTION: database
+          DB_QUEUE_RETRY_AFTER: '90'
+          DB_QUEUE_AFTER_COMMIT: 'true'
+          QUEUE_FAILED_DRIVER: database-uuids
           MAIL_MAILER: array
           LOG_CHANNEL: stderr
           SECURITY_TRUSTED_PROXIES: '203.0.113.10, 2001:db8:abcd::/48'
@@ -114,6 +117,7 @@ jobs:
             php artisan config:cache --no-interaction
             APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
               CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=sms-runtime-ci: \
+              QUEUE_CONNECTION=sync DB_QUEUE_AFTER_COMMIT=false \
               php artisan config:cache --no-interaction
           }
 
@@ -124,6 +128,7 @@ jobs:
           # Runtime environment overrides cannot alter cached configuration.
           APP_ENV=testing APP_DEBUG=true APP_KEY=invalid APP_URL=http://localhost \
             CACHE_STORE=array CACHE_LIMITER=array CACHE_PREFIX=invalid \
+            QUEUE_CONNECTION=sync DB_QUEUE_RETRY_AFTER=0 DB_QUEUE_AFTER_COMMIT=false \
             php artisan security:check-production --require-production --no-interaction
 
           # A separate HTTP kernel process must use cached values, not runtime overrides.
@@ -419,6 +424,7 @@ jobs:
           # authentication limiters against an isolated database cache.
           APP_CONFIG_CACHE="$runtime_cache" DB_CONNECTION=sqlite DB_DATABASE=:memory: \
             CACHE_STORE=database CACHE_LIMITER=database CACHE_PREFIX=sms-cached-throttle: \
+            QUEUE_CONNECTION=sync DB_QUEUE_AFTER_COMMIT=false \
             php artisan config:cache --no-interaction
           if ! throttle_output="$(APP_CONFIG_CACHE="$runtime_cache" APP_ENV=testing CACHE_STORE=array \
             CACHE_LIMITER=array CACHE_PREFIX=invalid php tests/Integration/Production/cache-throttle-cache.php 2>&1)"; then
@@ -435,6 +441,28 @@ jobs:
           fi
           echo 'Cached database authentication throttle verification passed.'
           echo 'Cached production cache configuration verification passed.'
+          # Queue diagnostics must retain malformed values after config caching
+          # and must never resolve a backend or expose those values.
+          QUEUE_CONNECTION=private-queue-cache-marker DB_QUEUE_CONNECTION=private-queue-cache-marker \
+            DB_QUEUE_RETRY_AFTER=90private-queue-cache-marker DB_QUEUE_AFTER_COMMIT=false \
+            QUEUE_FAILED_DRIVER=private-queue-cache-marker php artisan config:cache --no-interaction
+          if output="$(QUEUE_CONNECTION=database DB_QUEUE_CONNECTION=null DB_QUEUE_RETRY_AFTER=90 \
+            DB_QUEUE_AFTER_COMMIT=true QUEUE_FAILED_DRIVER=database-uuids \
+            php artisan security:check-production --require-production --no-interaction 2>&1)"; then
+            echo 'Expected unsafe cached queue configuration to fail.'
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 1
+          fi
+          for label in QUEUE_CONNECTION DB_QUEUE_CONNECTION DB_QUEUE_RETRY_AFTER DB_QUEUE_AFTER_COMMIT QUEUE_FAILED_DRIVER; do
+            grep -Fq "$label" <<< "$output"
+          done
+          if [[ "$output" == *private-queue-cache-marker* || "$output" == *synthetic-ci-db-password* || "$output" == *SQLSTATE* ]]; then
+            echo 'Production diagnostics exposed confidential queue values.'
+            exit 1
+          fi
+          echo 'Cached production queue configuration verification passed.'
           echo 'Cached production configuration and diagnostic privacy checks passed.'
 
       - name: Install JavaScript dependencies

@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Console\GuardedQueueWorkCommand;
 use App\Http\Middleware\ConfidentialAuthenticationThrottle;
 use App\Http\Middleware\EnforceProductionCsrf;
 use App\Services\ProductionSessionConfiguration;
@@ -9,6 +10,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Console\WorkCommand;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\ServiceProvider;
@@ -26,6 +28,9 @@ class AppServiceProvider extends ServiceProvider
         // Preserve Laravel's registered middleware identity and its route ordering.
         $this->app->bind(PreventRequestForgery::class, EnforceProductionCsrf::class);
         $this->app->bind(ThrottleRequests::class, ConfidentialAuthenticationThrottle::class);
+
+        // Keep Laravel's native queue:work command and validate before processing.
+        $this->app->extend(WorkCommand::class, static fn (WorkCommand $command, $app): GuardedQueueWorkCommand => new GuardedQueueWorkCommand($app['queue.worker'], $app['cache.store']));
 
         $session = $this->app->make(ProductionSessionConfiguration::class);
 

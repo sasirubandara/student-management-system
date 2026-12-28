@@ -8,23 +8,25 @@ use Illuminate\Support\Facades\Artisan;
 class ProductionPreflightFixture
 {
     /**
-     * Supply synthetic MySQL and shared cache profiles only for configuration
+     * Supply synthetic MySQL, shared cache and queue profiles only for configuration
      * checks, while preserving SQLite and array cache for actual HTTP tests.
      */
     public static function withConfiguration(Closure $callback): mixed
     {
         $database = config('database');
         $cache = config('cache');
+        $queue = config('queue');
 
         config([
             ...ProductionDatabaseFixture::configuration(),
             ...ProductionCacheFixture::configuration(),
+            ...ProductionQueueFixture::configuration(),
         ]);
 
         try {
             return $callback();
         } finally {
-            config(['database' => $database, 'cache' => $cache]);
+            config(['database' => $database, 'cache' => $cache, 'queue' => $queue]);
         }
     }
 
