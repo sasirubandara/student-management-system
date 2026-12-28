@@ -4,17 +4,25 @@ namespace App\Logging;
 
 use Illuminate\Contracts\Log\ContextLogProcessor;
 use Illuminate\Log\LogManager;
-use Monolog\Handler\StreamHandler;
 use Monolog\Logger as Monolog;
 use Monolog\LogRecord;
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Throwable;
 
 class ConfidentialLogManager extends LogManager
 {
+    private ?DiagnosticWriteGuard $guard = null;
+
+    private array $resolving = [];
+
     protected function get($name, ?array $config = null)
     {
+        if ($this->isProduction() && isset($this->resolving[$name])) {
+            return $this->emergencyChannel();
+        }
+
+        $this->resolving[$name] = true;
+
         try {
             if (isset($this->channels[$name])) {
                 return $this->channels[$name];
@@ -24,12 +32,13 @@ class ConfidentialLogManager extends LogManager
                 ->withContext($this->sharedContext);
 
             if (method_exists($logger->getLogger(), 'pushProcessor')) {
-                // Check the environment at write time: cached channels must not
-                // reintroduce Laravel's ambient Context data in production.
+                // Decide at write time even when a channel has been cached.
                 $logger->pushProcessor(fn (LogRecord $record): LogRecord => $this->isProduction()
                     ? $record
                     : ($this->app->make(ContextLogProcessor::class))($record));
             }
+
+            $this->protectProcessedRecords($logger->getLogger());
 
             return $this->channels[$name] = $logger;
         } catch (Throwable $exception) {
@@ -39,25 +48,48 @@ class ConfidentialLogManager extends LogManager
                 });
             }
 
-            $this->writeFallback('emergency', ProductionDiagnostic::CHANNEL_FAILURE, []);
-
-            return $this->wrap($this->fallbackLogger());
+            return $this->emergencyChannel();
+        } finally {
+            unset($this->resolving[$name]);
         }
     }
 
     public function stack(array $channels, $channel = null)
     {
         try {
-            return $this->wrap($this->createStackDriver(['channels' => $channels, 'name' => $channel]))
-                ->withContext($this->sharedContext);
+            $logger = $this->createStackDriver(['channels' => $channels, 'name' => $channel]);
+            $this->protectProcessedRecords($logger);
+
+            return $this->wrap($logger)->withContext($this->sharedContext);
         } catch (Throwable $exception) {
             if (! $this->isProduction()) {
                 throw $exception;
             }
 
-            $this->writeFallback('emergency', ProductionDiagnostic::CHANNEL_FAILURE, []);
+            return $this->emergencyChannel();
+        }
+    }
 
-            return $this->wrap($this->fallbackLogger());
+    private function protectProcessedRecords(LoggerInterface $logger): void
+    {
+        if (! $logger instanceof Monolog) {
+            return;
+        }
+
+        // Monolog processors run in LIFO order. Put one privacy boundary
+        // last, including after processors inherited from stacked channels.
+        $processors = $logger->getProcessors();
+
+        foreach ($processors as $processor) {
+            $logger->popProcessor();
+        }
+
+        $logger->pushProcessor(new ConfidentialRecordProcessor($this->app['config']));
+
+        foreach (array_reverse($processors) as $processor) {
+            if (! $processor instanceof ConfidentialRecordProcessor) {
+                $logger->pushProcessor($processor);
+            }
         }
     }
 
@@ -67,7 +99,8 @@ class ConfidentialLogManager extends LogManager
             $logger,
             $this->app['events'],
             $this->app['config'],
-            $this->writeFallback(...),
+            $this->app->make(ProductionDiagnosticFallback::class),
+            $this->guard ??= new DiagnosticWriteGuard,
         );
     }
 
@@ -76,52 +109,14 @@ class ConfidentialLogManager extends LogManager
         return $this->app['config']->get('app.env') === 'production';
     }
 
-    private function emergencySink(): LoggerInterface
+    private function emergencyChannel(): ConfidentialLogger
     {
-        $config = $this->configurationFor('emergency');
+        $fallback = $this->app->make(ProductionDiagnosticFallback::class);
+        $fallback->write('emergency', ProductionDiagnostic::CHANNEL_FAILURE);
 
-        $handler = new StreamHandler(
-            $config['path'] ?? $this->app->storagePath().'/logs/laravel.log',
-            $this->level(['level' => 'debug']),
-            true,
-            0600,
-            true,
-        );
+        $logger = $fallback->logger();
+        $this->protectProcessedRecords($logger);
 
-        return new Monolog('laravel', $this->prepareHandlers([$handler]));
-    }
-
-    private function fallbackLogger(): LoggerInterface
-    {
-        try {
-            return $this->emergencySink();
-        } catch (Throwable) {
-            $this->lastResort();
-
-            return new NullLogger;
-        }
-    }
-
-    private function writeFallback($level, string $message, array $context): void
-    {
-        try {
-            [$message, $context] = ProductionDiagnostic::sanitize($message, $context);
-
-            // Bypass application logging, configured processors and listeners.
-            // Never forward the transport's own throwable or its configuration.
-            $logger = $this->emergencySink();
-            $logger->log($level, $message, $context);
-        } catch (Throwable) {
-            $this->lastResort();
-        }
-    }
-
-    private function lastResort(): void
-    {
-        try {
-            error_log(ProductionDiagnostic::SINK_FAILURE);
-        } catch (Throwable) {
-            // Diagnostics must never replace the original application outcome.
-        }
+        return $this->wrap($logger);
     }
 }

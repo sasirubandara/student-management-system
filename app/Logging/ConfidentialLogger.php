@@ -2,7 +2,6 @@
 
 namespace App\Logging;
 
-use Closure;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Log\Logger;
@@ -11,13 +10,12 @@ use Throwable;
 
 class ConfidentialLogger extends Logger
 {
-    private bool $writing = false;
-
     public function __construct(
         LoggerInterface $logger,
         ?Dispatcher $dispatcher,
         private readonly Repository $config,
-        private readonly Closure $fallback,
+        private readonly ProductionDiagnosticFallback $fallback,
+        private readonly DiagnosticWriteGuard $guard,
     ) {
         parent::__construct($logger, $dispatcher);
     }
@@ -30,30 +28,37 @@ class ConfidentialLogger extends Logger
             return;
         }
 
-        // Do not format user-controlled objects or merge ambient/shared context.
+        // Sanitize before formatting, context merging, sinks or listeners.
+        $level = ProductionDiagnostic::level($level);
         [$message, $context] = ProductionDiagnostic::sanitize($message, $context);
 
-        if ($this->writing) {
-            ($this->fallback)($level, $message, $context);
+        if (! $this->guard->enter()) {
+            $this->fallback->write($level, $message, $context);
 
             return;
         }
 
-        $this->writing = true;
-
         try {
-            if (method_exists($this->logger, 'isHandling') && ! $this->logger->isHandling($level)) {
+            try {
+                if (method_exists($this->logger, 'isHandling') && ! $this->logger->isHandling($level)) {
+                    return;
+                }
+
+                $this->logger->log($level, $message, $context);
+            } catch (Throwable) {
+                $this->fallback->write($level, $message, $context);
+
                 return;
             }
 
-            $this->logger->log($level, $message, $context);
-
-            // Listeners must only observe the already-sanitized record.
-            $this->fireLogEvent($level, $message, $context);
-        } catch (Throwable) {
-            ($this->fallback)($level, $message, $context);
+            // A listener failure must not duplicate an already-written record.
+            try {
+                $this->fireLogEvent($level, $message, $context);
+            } catch (Throwable) {
+                $this->fallback->write($level, ProductionDiagnostic::LISTENER_FAILURE);
+            }
         } finally {
-            $this->writing = false;
+            $this->guard->leave();
         }
     }
 }

@@ -4,6 +4,7 @@ namespace App\Logging;
 
 use Error;
 use Illuminate\Database\QueryException;
+use Monolog\Level;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -15,6 +16,8 @@ final class ProductionDiagnostic
     public const OPERATIONAL = 'Production operational diagnostic.';
 
     public const CHANNEL_FAILURE = 'Unable to create configured logger. Using emergency logger.';
+
+    public const LISTENER_FAILURE = 'Production diagnostic listener unavailable.';
 
     public const SINK_FAILURE = 'Production diagnostic transport unavailable.';
 
@@ -49,9 +52,27 @@ final class ProductionDiagnostic
             'Unable to record a web authentication event.',
             self::CHANNEL_FAILURE,
             self::SINK_FAILURE,
+            self::LISTENER_FAILURE,
             self::OPERATIONAL => [$message, []],
             default => [self::OPERATIONAL, []],
         };
+    }
+
+    public static function level(mixed $level): string
+    {
+        if ($level instanceof Level) {
+            return $level->toPsrLogLevel();
+        }
+
+        if (is_int($level)) {
+            return Level::tryFrom($level)?->toPsrLogLevel() ?? 'error';
+        }
+
+        $level = is_string($level) ? strtolower($level) : null;
+
+        return in_array($level, ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'], true)
+            ? $level
+            : 'error';
     }
 
     public static function exceptionCategory(Throwable $exception): string

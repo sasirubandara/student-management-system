@@ -3,8 +3,11 @@
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Monolog\LogRecord;
 use Symfony\Component\HttpFoundation\JsonResponse;
 
 require __DIR__.'/../../../vendor/autoload.php';
@@ -85,5 +88,54 @@ foreach ([
     requireExceptionCacheCondition(config('app.debug') === $expectedDebug, 'debug lifecycle');
     $kernel->terminate($request, $response);
 }
+
+// Exercise the actual cached production bootstrap with isolated diagnostic sinks.
+$diagnosticDirectory = sys_get_temp_dir().'/sms-cached-diagnostic-'.bin2hex(random_bytes(8));
+requireExceptionCacheCondition(mkdir($diagnosticDirectory, 0700), 'isolated diagnostic directory');
+$primaryDiagnostic = $diagnosticDirectory.'/primary.log';
+$emergencyDiagnostic = $diagnosticDirectory.'/emergency.log';
+
+register_shutdown_function(static function () use ($diagnosticDirectory, $primaryDiagnostic, $emergencyDiagnostic): void {
+    foreach ([$primaryDiagnostic, $emergencyDiagnostic] as $path) {
+        if (is_file($path)) {
+            unlink($path);
+        }
+    }
+
+    rmdir($diagnosticDirectory);
+});
+
+config([
+    'logging.default' => 'single',
+    'logging.channels.single.path' => $primaryDiagnostic,
+    'logging.channels.single.level' => 'debug',
+    'logging.channels.emergency.path' => $emergencyDiagnostic,
+]);
+Log::forgetChannel('single');
+Log::flushSharedContext();
+Context::add('secret', 'synthetic-ambient-diagnostic-cache-marker');
+Log::shareContext(['authorization' => 'synthetic-shared-diagnostic-cache-marker']);
+
+report(new RuntimeException('synthetic-exception-diagnostic-cache-marker'));
+Log::warning('Report export cleanup failed.', ['report_export_request_id' => 42, 'path' => 'synthetic-path-diagnostic-cache-marker']);
+
+Log::channel('single')->getLogger()->pushProcessor(static fn (LogRecord $record): LogRecord => $record->with(
+    message: 'synthetic-processed-diagnostic-cache-marker',
+    extra: ['secret' => 'synthetic-extra-diagnostic-cache-marker'],
+));
+Log::error('synthetic-operational-diagnostic-cache-marker');
+
+config(['logging.default' => 'synthetic-invalid-channel-diagnostic-cache-marker']);
+Log::error('synthetic-fallback-diagnostic-cache-marker');
+
+requireExceptionCacheCondition(is_file($primaryDiagnostic) && is_file($emergencyDiagnostic), 'diagnostic sinks');
+$primary = file_get_contents($primaryDiagnostic);
+$emergency = file_get_contents($emergencyDiagnostic);
+requireExceptionCacheCondition(is_string($primary) && str_contains($primary, 'Production exception reported.') && str_contains($primary, '"report_export_request_id":42'), 'bounded primary diagnostics');
+requireExceptionCacheCondition(is_string($emergency) && str_contains($emergency, 'Production operational diagnostic.'), 'confidential emergency diagnostics');
+requireExceptionCacheCondition(! str_contains($primary.$emergency, 'diagnostic-cache-marker'), 'diagnostic confidentiality');
+requireExceptionCacheCondition(! str_contains($primary.$emergency, '[stacktrace]'), 'diagnostic trace exclusion');
+Context::flush();
+Log::flushSharedContext();
 
 echo "Cached production exception response verification passed.\n";

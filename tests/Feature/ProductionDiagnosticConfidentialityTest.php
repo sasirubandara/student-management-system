@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\ProductionDiagnostic;
 use App\Models\AuditLog;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -13,7 +14,10 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Monolog\Handler\AbstractProcessingHandler;
+use Monolog\Level;
 use Monolog\LogRecord;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -67,44 +71,19 @@ function expectConfidentialProductionDiagnostic(string $log, string $level, stri
     }
 }
 
-class ProductionDiagnosticContextProbe extends RuntimeException
+function unavailableProductionDiagnosticSink(): AbstractProcessingHandler
 {
-    public static int $contextCalls = 0;
-
-    public function context(): array
+    $handler = new class extends AbstractProcessingHandler
     {
-        self::$contextCalls++;
+        public int $attempts = 0;
 
-        return ['authorization' => 'private-custom-context-marker', 'request' => ['password' => 'private-custom-password-marker']];
-    }
-}
+        protected function write(LogRecord $record): void
+        {
+            $this->attempts++;
 
-class ProductionDiagnosticReporterProbe extends RuntimeException
-{
-    public static int $reportCalls = 0;
-
-    public function report(): void
-    {
-        self::$reportCalls++;
-        Log::error('private-custom-reporter-marker', ['exception' => $this]);
-    }
-}
-
-class ProductionDiagnosticFailingHandler extends AbstractProcessingHandler
-{
-    public int $attempts = 0;
-
-    protected function write(LogRecord $record): void
-    {
-        $this->attempts++;
-
-        throw new RuntimeException('private-logging-outage-marker');
-    }
-}
-
-function unavailableProductionDiagnosticSink(): ProductionDiagnosticFailingHandler
-{
-    $handler = new ProductionDiagnosticFailingHandler;
+            throw new RuntimeException('private-logging-outage-marker');
+        }
+    };
     Log::channel('single')->getLogger()->pushHandler($handler);
 
     return $handler;
@@ -172,20 +151,39 @@ it('reports unexpected HTTP failures without copying credentials or request meta
 });
 
 it('does not evaluate custom exception context or forward its confidential fields in production', function (): void {
-    ProductionDiagnosticContextProbe::$contextCalls = 0;
+    $exception = new class('private-context-exception-marker') extends RuntimeException
+    {
+        public int $contextCalls = 0;
 
-    report(new ProductionDiagnosticContextProbe('private-context-exception-marker'));
+        public function context(): array
+        {
+            $this->contextCalls++;
 
-    expect(ProductionDiagnosticContextProbe::$contextCalls)->toBe(0);
+            return ['authorization' => 'private-custom-context-marker', 'request' => ['password' => 'private-custom-password-marker']];
+        }
+    };
+
+    report($exception);
+
+    expect($exception->contextCalls)->toBe(0);
     expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), 'error', 'private-context-exception-marker', 'private-custom-context-marker', 'private-custom-password-marker');
 });
 
 it('does not allow exception-specific report methods to bypass the production diagnostic boundary', function (): void {
-    ProductionDiagnosticReporterProbe::$reportCalls = 0;
+    $exception = new class('private-reporter-exception-marker') extends RuntimeException
+    {
+        public int $reportCalls = 0;
 
-    report(new ProductionDiagnosticReporterProbe('private-reporter-exception-marker'));
+        public function report(): void
+        {
+            $this->reportCalls++;
+            Log::error('private-custom-reporter-marker', ['exception' => $this]);
+        }
+    };
 
-    expect(ProductionDiagnosticReporterProbe::$reportCalls)->toBe(0);
+    report($exception);
+
+    expect($exception->reportCalls)->toBe(0);
     expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), 'error', 'private-reporter-exception-marker', 'private-custom-reporter-marker');
 });
 
@@ -381,4 +379,198 @@ it('preserves explicitly configured report severity without exposing exception d
     report(new RuntimeException('private-warning-exception-marker'));
 
     expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), 'warning', 'private-warning-exception-marker');
+});
+
+it('scrubs processor-modified records before formatting on managed Monolog channels', function (string $channel): void {
+    $single = Log::channel('single');
+    $single->getLogger()->pushProcessor(static fn (LogRecord $record): LogRecord => $record->with(
+        channel: 'private-processor-channel-marker',
+        message: 'private-processor-message-marker',
+        context: ['secret' => 'private-processor-context-marker'],
+        extra: ['request' => 'private-processor-extra-marker'],
+    ));
+
+    $logger = match ($channel) {
+        'configured stack' => Log::channel('stack'),
+        'dynamic stack' => Log::stack(['single'], 'private-stack-channel-marker'),
+        default => $single,
+    };
+
+    $logger->error('private-ingress-marker');
+
+    expectConfidentialProductionDiagnostic(
+        readProductionDiagnostic($this->diagnosticFile),
+        'error',
+        'private-processor-channel-marker',
+        'private-processor-message-marker',
+        'private-processor-context-marker',
+        'private-processor-extra-marker',
+        'private-stack-channel-marker',
+        'private-ingress-marker',
+    );
+})->with(['named', 'configured stack', 'dynamic stack']);
+
+it('protects pre-resolved channels across environment transitions', function (): void {
+    config(['app.env' => 'local']);
+    $logger = Log::channel('single');
+    $logger->withContext(['secret' => 'synthetic-local-context-marker']);
+    $logger->info('synthetic-before-production-marker');
+
+    config(['app.env' => 'production']);
+    Context::add('private_ambient', 'private-transition-context-marker');
+    $logger->error('private-transition-message-marker');
+    $logger->warning('Report export cleanup failed.', ['report_export_request_id' => 17]);
+
+    Context::flush();
+    config(['app.env' => 'testing']);
+    $logger->info('synthetic-after-production-marker');
+
+    $log = readProductionDiagnostic($this->diagnosticFile);
+
+    expect($log)->toContain('synthetic-before-production-marker', 'synthetic-after-production-marker', '"report_export_request_id":17')
+        ->not->toContain('private-transition-message-marker', 'private-transition-context-marker')
+        ->and(substr_count($log, 'synthetic-local-context-marker'))->toBe(2);
+});
+
+it('does not evaluate message objects or invalid report identifier values', function (mixed $value): void {
+    $message = new class implements Stringable
+    {
+        public int $calls = 0;
+
+        public function __toString(): string
+        {
+            $this->calls++;
+
+            return 'private-stringable-message-marker';
+        }
+    };
+
+    Log::warning($message, ['report_export_request_id' => 17]);
+    Log::warning('Report export cleanup failed.', ['report_export_request_id' => $value]);
+
+    expect($message->calls)->toBe(0)
+        ->and(readProductionDiagnostic($this->diagnosticFile))->not->toContain('private-stringable-message-marker', 'private-report-id-marker', '"report_export_request_id"');
+})->with([0, -1, '42', 'private-report-id-marker', 3.5, true, [['private-report-id-marker']]]);
+
+it('retains valid severity representations and safely normalizes unknown severity', function (mixed $level, string $expected): void {
+    Log::log($level, 'private-severity-message-marker');
+
+    expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), $expected, 'private-severity-message-marker', 'private-unknown-level-marker');
+})->with([
+    ['debug', 'debug'],
+    ['NOTICE', 'notice'],
+    [Level::Warning, 'warning'],
+    [500, 'critical'],
+    ['private-unknown-level-marker', 'error'],
+]);
+
+it('bounds recursive listener logging across dynamically created channels', function (): void {
+    $calls = 0;
+
+    Event::listen(MessageLogged::class, function () use (&$calls): void {
+        $calls++;
+
+        if ($calls < 5) {
+            Log::build(['driver' => 'single', 'path' => $this->diagnosticFile, 'level' => 'debug'])
+                ->warning('private-recursive-listener-marker');
+        }
+    });
+
+    Log::error('private-outer-log-marker');
+
+    expect($calls)->toBe(1);
+    expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), 'error', 'private-outer-log-marker', 'private-recursive-listener-marker');
+    expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->emergencyDiagnosticFile), 'warning', 'private-recursive-listener-marker');
+});
+
+it('isolates listener failures without duplicating a successful primary write and restores logging', function (): void {
+    $calls = 0;
+    Event::listen(MessageLogged::class, function () use (&$calls): void {
+        $calls++;
+
+        if ($calls === 1) {
+            throw new RuntimeException('private-listener-failure-marker');
+        }
+    });
+
+    Log::warning('Report export cleanup failed.', ['report_export_request_id' => 42]);
+    Log::error('private-followup-log-marker');
+
+    $primary = readProductionDiagnostic($this->diagnosticFile);
+    $fallback = readProductionDiagnostic($this->emergencyDiagnosticFile);
+
+    expect($calls)->toBe(2)
+        ->and(substr_count($primary, 'Report export cleanup failed.'))->toBe(1)
+        ->and($fallback)->toContain(ProductionDiagnostic::LISTENER_FAILURE)
+        ->not->toContain('Report export cleanup failed.', 'private-listener-failure-marker');
+
+    expectConfidentialProductionDiagnostic($primary, 'error', 'private-followup-log-marker');
+});
+
+it('writes bounded emergency diagnostics when the primary transport fails and recovers after replacement', function (): void {
+    unavailableProductionDiagnosticSink();
+
+    Log::warning('Report export cleanup failed.', ['report_export_request_id' => 42, 'path' => 'private-fallback-path-marker']);
+
+    $log = readProductionDiagnostic($this->emergencyDiagnosticFile);
+    expect($log)->toContain('Report export cleanup failed.', '"report_export_request_id":42');
+    expectConfidentialProductionDiagnostic($log, 'warning', 'private-fallback-path-marker', 'private-logging-outage-marker');
+
+    if (PHP_OS_FAMILY !== 'Windows') {
+        expect(fileperms($this->emergencyDiagnosticFile) & 0777)->toBe(0600);
+    }
+
+    Log::forgetChannel('single');
+    Log::error('private-recovered-channel-marker');
+    expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->diagnosticFile), 'error', 'private-recovered-channel-marker');
+});
+
+it('does not propagate failures when both primary and emergency transports are unavailable', function (string $destination): void {
+    config(['logging.channels.emergency.path' => $destination === 'directory' ? $this->diagnosticDirectory : 'php://private-fallback-stream-marker']);
+    $sink = unavailableProductionDiagnosticSink();
+
+    Route::get('/api/v1/diagnostic-dual-failure', function (): never {
+        throw new RuntimeException('private-dual-transport-marker');
+    });
+
+    $this->getJson('https://diagnostic-verification.example.test/api/v1/diagnostic-dual-failure')
+        ->assertInternalServerError()
+        ->assertExactJson(['message' => 'Server Error'])
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    expect($sink->attempts)->toBeGreaterThan(0);
+})->with(['directory', 'stream']);
+
+it('protects direct exception context APIs without invoking custom context callbacks', function (): void {
+    $probe = new class extends RuntimeException
+    {
+        public int $calls = 0;
+
+        public function context(): array
+        {
+            $this->calls++;
+
+            return ['secret' => 'private-direct-context-marker'];
+        }
+    };
+
+    $handler = app(ExceptionHandler::class);
+
+    expect($handler->contextForException($probe))->toBe(['exception_category' => 'runtime'])
+        ->and($handler->buildContextForException($probe))->toBe(['exception_category' => 'runtime'])
+        ->and($probe->calls)->toBe(0);
+});
+
+it('uses the isolated emergency writer even when an injected exception logger fails', function (): void {
+    app()->instance(LoggerInterface::class, new class extends AbstractLogger
+    {
+        public function log($level, string|Stringable $message, array $context = []): void
+        {
+            throw new RuntimeException('private-injected-logger-marker');
+        }
+    });
+
+    report(new RuntimeException('private-injected-exception-marker'));
+
+    expectConfidentialProductionDiagnostic(readProductionDiagnostic($this->emergencyDiagnosticFile), 'error', 'private-injected-logger-marker', 'private-injected-exception-marker');
 });

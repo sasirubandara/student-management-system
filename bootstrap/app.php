@@ -11,6 +11,7 @@ use App\Http\Middleware\EnsureUserHasSupportedRole;
 use App\Http\Middleware\EnsureUserIsActive;
 use App\Http\Middleware\SecurityHeaders;
 use App\Logging\ConfidentialLogManager;
+use App\Logging\ProductionDiagnosticFallback;
 use App\Services\ProductionExceptionResponse;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Application;
@@ -61,6 +62,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })->create();
 
 $app->singleton(ExceptionHandler::class, ConfidentialExceptionHandler::class);
+$app->singleton(ProductionDiagnosticFallback::class);
 $app->singleton('log', fn ($app) => new ConfidentialLogManager($app));
 
 return $app;
