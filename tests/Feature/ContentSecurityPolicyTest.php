@@ -67,10 +67,17 @@ it('keeps interactive Blade templates free from inline executable resources', fu
 });
 
 it('protects confidential production HTML errors without changing their status', function (): void {
-    config(['app.env' => 'production', 'app.debug' => false, 'security.headers.csp.enforce_enabled' => true]);
+    config([
+        'app.env' => 'production',
+        'app.url' => 'https://csp-verification.example.test',
+        'app.debug' => false,
+        'security.transport.trusted_hosts' => [],
+        'security.transport.trusted_proxies' => [],
+        'security.headers.csp.enforce_enabled' => true,
+    ]);
 
-    $this->get('/csp-missing-page')->assertNotFound()
+    $this->get('https://csp-verification.example.test/csp-missing-page')->assertNotFound()
         ->assertHeader('Content-Security-Policy', CspPolicyConfiguration::POLICY);
-    $this->getJson('/api/v1/csp-missing-page')->assertNotFound()
+    $this->getJson('https://csp-verification.example.test/api/v1/csp-missing-page')->assertNotFound()
         ->assertHeaderMissing('Content-Security-Policy');
 });
