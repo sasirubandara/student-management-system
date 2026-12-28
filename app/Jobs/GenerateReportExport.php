@@ -7,6 +7,8 @@ use App\Models\Examination;
 use App\Models\ReportExportRequest;
 use App\Models\Student;
 use App\Services\AuditLogger;
+use App\Services\PrivateStorageMutation;
+use App\Services\PrivateStorageMutationException;
 use App\Services\Reports\ReportExportContent;
 use App\Services\Reports\ReportExportFileGenerator;
 use App\Services\Reports\ReportExportPath;
@@ -16,7 +18,6 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -64,6 +65,9 @@ class GenerateReportExport implements ShouldBeUnique, ShouldQueue
 
     public function handle(ReportExportFileGenerator $generator): void
     {
+        $mutation = app(PrivateStorageMutation::class);
+        $mutation->assertConfiguration();
+
         $claimed = ReportExportRequest::query()
             ->whereKey($this->exportRequestId)
             ->where('status', ReportExportRequest::STATUS_PENDING)
@@ -150,9 +154,13 @@ class GenerateReportExport implements ShouldBeUnique, ShouldQueue
             $export->format
         );
 
-        $content = $generator->generate($export);
+        $destination = $mutation->capture('local', $path);
 
-        $disk = Storage::disk('local');
+        if ($destination['file'] !== null) {
+            throw new PrivateStorageMutationException;
+        }
+
+        $content = $generator->generate($export);
 
         $stillOwned = ReportExportRequest::query()
             ->whereKey($this->exportRequestId)
@@ -170,26 +178,18 @@ class GenerateReportExport implements ShouldBeUnique, ShouldQueue
         ReportExportContent::assertValidSignature($content, $export->format);
 
         $exportId = $export->id;
-        $cleanup = static function () use ($disk, $path, $exportId): void {
+        $warn = static fn () => self::warnCleanup('Report export cleanup failed after generation error.', $exportId);
+        $snapshot = $mutation->put('local', $path, $content, $warn);
+
+        $cleanup = static function () use ($mutation, $path, $snapshot, $warn): void {
             try {
-                if (! $disk->delete($path)) {
-                    throw new RuntimeException('Private report file cleanup failed.');
-                }
-            } catch (Throwable $cleanupException) {
-                Log::warning('Report export cleanup failed after generation error.', [
-                    'report_export_request_id' => $exportId,
-                    'exception_type' => $cleanupException::class,
-                ]);
+                $mutation->remove('local', $path, $snapshot);
+            } catch (Throwable) {
+                $warn();
             }
         };
 
         try {
-            if (! $disk->put($path, $content)) {
-                throw new RuntimeException(
-                    'The generated report could not be stored.'
-                );
-            }
-
             // The completion status and audit entry must succeed together.
             DB::transaction(function () use (
                 $export,
@@ -270,24 +270,41 @@ class GenerateReportExport implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        // Derive the file path from validated identifiers rather than stored paths.
+        // Irreversible file cleanup must follow the failure-state commit.
+        // Capture only the current attempt's validated physical identity.
         try {
             $path = ReportExportPath::file(
                 $export->uuid,
                 $this->processingToken,
                 $export->format
             );
+            $mutation = app(PrivateStorageMutation::class);
+            $snapshot = $mutation->capture('local', $path);
 
-            if (! Storage::disk('local')->delete($path)) {
-                throw new RuntimeException(
-                    'Private report file cleanup failed.'
-                );
-            }
-        } catch (Throwable $cleanupException) {
-            Log::warning('Failed to clean up a report export file.', [
-                'report_export_request_id' => $export->id,
-                'exception_type' => $cleanupException::class,
-            ]);
+            DB::afterCommit(function () use ($mutation, $path, $snapshot, $export): void {
+                try {
+                    $stillFailed = ReportExportRequest::query()
+                        ->whereKey($export->id)
+                        ->where('status', ReportExportRequest::STATUS_FAILED)
+                        ->where('processing_token', $this->processingToken)
+                        ->exists();
+
+                    if ($stillFailed) {
+                        $mutation->remove('local', $path, $snapshot);
+                    }
+                } catch (Throwable) {
+                    self::warnCleanup('Failed to clean up a report export file.', $export->id);
+                }
+            });
+        } catch (Throwable) {
+            self::warnCleanup('Failed to clean up a report export file.', $export->id);
         }
+    }
+
+    private static function warnCleanup(string $message, int $exportId): void
+    {
+        rescue(static fn () => Log::warning($message, [
+            'report_export_request_id' => $exportId,
+        ]), report: false);
     }
 }

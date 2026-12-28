@@ -10,12 +10,13 @@ use App\Services\Documents\StudentDocumentFilename;
 use App\Services\Documents\StudentDocumentPath;
 use App\Services\NotificationService;
 use App\Services\PrivateFileAccess;
+use App\Services\PrivateStorageMutation;
+use App\Services\PrivateStorageMutationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -108,7 +109,7 @@ class StudentDocumentController extends Controller
         $documentId = $document->getKey();
 
         // Delete the database record and create its audit entry together.
-        $filePath = DB::transaction(function () use (
+        [$filePath, $snapshot] = DB::transaction(function () use (
             $actor,
             $student,
             $documentId,
@@ -130,6 +131,12 @@ class StudentDocumentController extends Controller
 
             $path = $scopedDocument->file_path;
 
+            try {
+                $snapshot = app(PrivateStorageMutation::class)->capture('student_documents', $path);
+            } catch (PrivateStorageMutationException $exception) {
+                $this->storageUnavailable($exception);
+            }
+
             // Preserve only non-sensitive metadata for the audit record.
             $auditProperties = [
                 'student_id' => $student->getKey(),
@@ -150,15 +157,15 @@ class StudentDocumentController extends Controller
                 actor: $actor
             );
 
-            return $path;
+            return [$path, $snapshot];
         });
 
         // A surrounding transaction may still restore the document on rollback.
         $studentId = $student->getKey();
         $cleanupFailed = false;
 
-        DB::afterCommit(function () use ($filePath, $studentId, $documentId, &$cleanupFailed): void {
-            $cleanupFailed = ! $this->removePrivateFile($filePath, $studentId, $documentId);
+        DB::afterCommit(function () use ($filePath, $snapshot, $studentId, $documentId, &$cleanupFailed): void {
+            $cleanupFailed = ! $this->removePrivateFile($filePath, $snapshot, $studentId, $documentId);
         });
 
         // Only an immediately executed callback can change this response.
@@ -250,24 +257,18 @@ class StudentDocumentController extends Controller
         $studentId = $student->getKey();
         $rollbackRegistered = false;
 
-        if (Storage::disk('student_documents')->exists($storedPath)) {
-            throw new RuntimeException('The document destination is already in use.');
+        try {
+            $snapshot = app(PrivateStorageMutation::class)->upload(
+                'student_documents',
+                $storedPath,
+                $file,
+                fn () => $this->warnPrivateFileCleanup($studentId),
+            );
+        } catch (PrivateStorageMutationException $exception) {
+            $this->storageUnavailable($exception);
         }
 
         try {
-            // Store the file using the private student documents disk.
-            $writtenPath = $file->storeAs(
-                $directory,
-                $filename,
-                'student_documents'
-            );
-
-            if ($writtenPath !== $storedPath) {
-                throw new RuntimeException(
-                    'The document could not be stored.'
-                );
-            }
-
             // Save document metadata and its audit entry together.
             DB::transaction(function () use (
                 $student,
@@ -275,14 +276,15 @@ class StudentDocumentController extends Controller
                 $validated,
                 $file,
                 $storedPath,
+                $snapshot,
                 $mimeType,
                 $auditLogger,
                 $notificationService,
                 $studentId,
                 &$rollbackRegistered
             ): void {
-                DB::afterRollBack(function () use ($storedPath, $studentId): void {
-                    $this->removePrivateFile($storedPath, $studentId);
+                DB::afterRollBack(function () use ($storedPath, $snapshot, $studentId): void {
+                    $this->removePrivateFile($storedPath, $snapshot, $studentId);
                 });
                 $rollbackRegistered = true;
 
@@ -345,9 +347,9 @@ class StudentDocumentController extends Controller
                 );
             });
         } catch (Throwable $exception) {
-            // Before the transaction takes ownership, handle storage and transaction startup failures here.
+            // Before the transaction takes ownership, handle transaction startup failures here.
             if (! $rollbackRegistered) {
-                $this->removePrivateFile($storedPath, $studentId);
+                $this->removePrivateFile($storedPath, $snapshot, $studentId);
             }
 
             throw $exception;
@@ -358,18 +360,30 @@ class StudentDocumentController extends Controller
             ->with('success', 'Student document uploaded successfully.');
     }
 
-    private function removePrivateFile(string $path, int $studentId, ?int $documentId = null): bool
+    private function storageUnavailable(PrivateStorageMutationException $exception): never
     {
-        try {
-            $disk = Storage::disk('student_documents');
-
-            if (! $disk->exists($path) || $disk->delete($path) || ! $disk->exists($path)) {
-                return true;
-            }
-        } catch (Throwable) {
-            // Storage exceptions may contain private paths. Use the same warning as a failed delete.
+        if (config('app.env') === 'production') {
+            abort(503, $exception->getMessage());
         }
 
+        throw $exception;
+    }
+
+    private function removePrivateFile(string $path, array $snapshot, int $studentId, ?int $documentId = null): bool
+    {
+        try {
+            app(PrivateStorageMutation::class)->remove('student_documents', $path, $snapshot);
+
+            return true;
+        } catch (Throwable) {
+            $this->warnPrivateFileCleanup($studentId, $documentId);
+
+            return false;
+        }
+    }
+
+    private function warnPrivateFileCleanup(int $studentId, ?int $documentId = null): void
+    {
         $context = ['student_id' => $studentId];
         $message = 'Student document upload cleanup failed.';
 
@@ -380,7 +394,5 @@ class StudentDocumentController extends Controller
 
         // A logging outage must not mask the original failure or interrupt other transaction callbacks.
         rescue(static fn () => Log::warning($message, $context), report: false);
-
-        return false;
     }
 }

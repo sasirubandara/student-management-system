@@ -3,13 +3,13 @@
 namespace App\Console\Commands;
 
 use App\Models\ReportExportRequest;
+use App\Services\PrivateStorageMutation;
 use App\Services\ProductionSchedulerConfiguration;
 use App\Services\Reports\ReportExportPath;
 use App\Services\Reports\ReportMaintenanceCoordinator;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
 
@@ -26,10 +26,10 @@ class CleanupReportExports extends Command
     {
         try {
             if (! $this->option('execute')) {
-                return $this->recover();
+                return $this->recover($coordinator);
             }
 
-            if ($policy->isProduction() && ($violations = $policy->maintenanceViolations(false)) !== []) {
+            if ($policy->isProduction() && ($violations = [...$policy->maintenanceViolations(false), ...app(PrivateStorageMutation::class)->configurationViolations()]) !== []) {
                 foreach ($violations as $label => $message) {
                     $this->error($label.': '.$message);
                 }
@@ -37,7 +37,7 @@ class CleanupReportExports extends Command
                 return self::FAILURE;
             }
 
-            $status = $coordinator->run($this->recover(...));
+            $status = $coordinator->run(fn (): int => $this->recover($coordinator));
 
             if ($status === null) {
                 $this->info('Report maintenance is already running.');
@@ -53,7 +53,7 @@ class CleanupReportExports extends Command
         }
     }
 
-    private function recover(): int
+    private function recover(ReportMaintenanceCoordinator $coordinator): int
     {
         $now = now();
         $cutoff = $now->copy()->subMinutes(
@@ -86,6 +86,7 @@ class CleanupReportExports extends Command
         $expired = 0;
         $cleaned = 0;
         $cleanupFailures = 0;
+        $deferred = 0;
 
         $staleQuery->chunkById(100, function ($exports) use (
             $cutoff,
@@ -139,21 +140,55 @@ class CleanupReportExports extends Command
                 ReportExportRequest::STATUS_EXPIRED,
             ])
             ->chunkById(100, function ($exports) use (
+                $coordinator,
                 &$cleaned,
-                &$cleanupFailures
+                &$cleanupFailures,
+                &$deferred
             ): void {
                 foreach ($exports as $export) {
-                    if ($this->removePrivateFile($export)) {
-                        $cleaned++;
-                    } else {
-                        $cleanupFailures++;
+                    // Defer irreversible changes until the state commits.
+                    $registering = true;
+                    $executed = false;
+
+                    DB::afterCommit(function () use ($export, $coordinator, &$registering, &$executed, &$cleaned, &$cleanupFailures): void {
+                        $executed = true;
+
+                        if ($registering) {
+                            if ($this->removePrivateFile($export)) {
+                                $cleaned++;
+                            } else {
+                                $cleanupFailures++;
+                            }
+
+                            return;
+                        }
+
+                        // The command's lease was released. Reacquire it
+                        // or leave the row available for a later retry.
+                        try {
+                            $coordinator->run(fn (): int => $this->removePrivateFile($export) ? self::SUCCESS : self::FAILURE);
+                        } catch (Throwable) {
+                            $this->warnCleanup($export->id);
+                        }
+                    });
+
+                    $registering = false;
+
+                    if (! $executed) {
+                        $deferred++;
                     }
+
+                    unset($registering, $executed);
                 }
             });
 
         $this->info("Recovered stale requests: {$recovered}");
         $this->info("Newly expired requests: {$expired}");
         $this->info("Cleanup checks completed: {$cleaned}");
+
+        if ($deferred > 0) {
+            $this->info("Cleanup checks deferred until commit: {$deferred}");
+        }
 
         if ($cleanupFailures > 0) {
             $this->warn(
@@ -193,39 +228,31 @@ class CleanupReportExports extends Command
                     $current->uuid
                 );
 
-                $disk = Storage::disk('local');
+                app(PrivateStorageMutation::class)->removeReportDirectory(
+                    $directory,
+                    static fn (string $file): bool => ReportExportPath::isFileInDirectory($directory, $file),
+                );
 
-                // Find files belonging to all attempts for this request.
-                $files = $disk->allFiles($directory);
-
-                if ($files !== []) {
-                    if (! $disk->delete($files)) {
-                        throw new RuntimeException(
-                            'Private report file cleanup failed.'
-                        );
-                    }
-
-                    if ($disk->allFiles($directory) !== []) {
-                        throw new RuntimeException(
-                            'Private report files remain after cleanup.'
-                        );
-                    }
-                }
-
-                $current->update([
+                if (! $current->update([
                     'storage_disk' => null,
                     'storage_path' => null,
-                ]);
+                ]) || $current->refresh()->storage_disk !== null || $current->storage_path !== null) {
+                    throw new RuntimeException('Report cleanup metadata could not be persisted.');
+                }
 
                 return true;
             });
-        } catch (Throwable $exception) {
-            Log::warning('Report export cleanup failed.', [
-                'report_export_request_id' => $export->id,
-                'exception_type' => $exception::class,
-            ]);
+        } catch (Throwable) {
+            $this->warnCleanup($export->id);
 
             return false;
         }
+    }
+
+    private function warnCleanup(int $exportId): void
+    {
+        rescue(static fn () => Log::warning('Report export cleanup failed.', [
+            'report_export_request_id' => $exportId,
+        ]), report: false);
     }
 }
