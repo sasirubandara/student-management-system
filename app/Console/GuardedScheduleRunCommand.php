@@ -2,6 +2,7 @@
 
 namespace App\Console;
 
+use App\Services\Operations\OperationalSignals;
 use App\Services\ProductionSchedulerConfiguration;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
@@ -26,7 +27,9 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
         $policy = $this->laravel->make(ProductionSchedulerConfiguration::class);
 
         if ($policy->isProduction() === false) {
-            return parent::execute($input, $output);
+            $status = parent::execute($input, $output);
+
+            return $this->recordSuccessfulRun($status);
         }
 
         $this->taskFailed = false;
@@ -52,7 +55,20 @@ class GuardedScheduleRunCommand extends ScheduleRunCommand
             return self::FAILURE;
         }
 
-        return $this->taskFailed ? self::FAILURE : $status;
+        return $this->recordSuccessfulRun($this->taskFailed ? self::FAILURE : $status);
+    }
+
+    private function recordSuccessfulRun(int $status): int
+    {
+        if ($status === self::SUCCESS && config('operations.enabled') === true) {
+            try {
+                $this->laravel->make(OperationalSignals::class)->record('scheduler');
+            } catch (Throwable) {
+                // Monitoring storage must not change the scheduler exit status.
+            }
+        }
+
+        return $status;
     }
 
     protected function runSingleServerEvent($event)

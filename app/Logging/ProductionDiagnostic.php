@@ -2,6 +2,7 @@
 
 namespace App\Logging;
 
+use App\Services\Operations\OperationalSignals;
 use Error;
 use Illuminate\Database\QueryException;
 use Monolog\Level;
@@ -44,6 +45,14 @@ final class ProductionDiagnostic
                 ...self::choice($context, 'limiter', ['login', 'api-token']),
                 ...self::choice($context, 'stage', ['admission', 'response_headers']),
             ]],
+            'Operational health check requires attention.' => [$message, [
+                ...self::choice($context, 'check', OperationalSignals::CHECKS),
+                ...self::choice($context, 'state', ['degraded', 'unavailable']),
+            ]],
+            'Operational slow execution detected.' => [$message, [
+                ...self::choice($context, 'signal', ['request', 'query']),
+                ...self::duration($context),
+            ]],
             'Production scheduled task failed.' => [$message, self::choice($context, 'task', ['sanctum:prune-expired', 'reports:cleanup-exports', 'reports:redispatch-pending', 'scheduled task'])],
             'Student document upload cleanup failed.',
             'Student document file cleanup failed.' => [$message, []],
@@ -84,6 +93,13 @@ final class ProductionDiagnostic
             $exception instanceof Error => 'error',
             default => 'unexpected',
         };
+    }
+
+    private static function duration(array $context): array
+    {
+        $duration = $context['duration_ms'] ?? null;
+
+        return is_int($duration) && $duration >= 0 && $duration <= 3600000 ? ['duration_ms' => $duration] : [];
     }
 
     private static function identifiers(array $context, array $keys): array

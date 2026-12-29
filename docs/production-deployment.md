@@ -100,6 +100,8 @@ Schedule `php artisan schedule:run` once per minute under the deployment schedul
 
 Check scheduler exit codes, missed schedules, stale locks, job/failed-job backlogs, export generation time, disk capacity and recovery results. Review replay/retry behavior before replaying failed jobs; never edit queue payloads or delete locks blindly. Report cleanup and redispatch support operator-visible commands with guarded configuration; review dry-run output before authorized changes.
 
+For opt-in operational health polling, safe alerts, worker and scheduler freshness, and protected snapshots, see [Application Monitoring and Operational Reliability](operational-monitoring.md). Configure external polling separately from the scheduler so a missed scheduler invocation can be detected.
+
 ## 5. Private storage, backups and restore
 
 - Keep student documents and report exports in dedicated private local roots under `storage/app/private`. Use only authorized application routes for downloads. Do not link these roots to `public/`.

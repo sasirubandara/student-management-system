@@ -6,21 +6,26 @@ use App\Http\Middleware\ConfidentialAuthenticationThrottle;
 use App\Http\Middleware\EnforceProductionCsrf;
 use App\Routing\ConfidentialCallableDispatcher;
 use App\Routing\ConfidentialControllerDispatcher;
+use App\Services\Operations\OperationalSignals;
 use App\Services\ProductionSessionConfiguration;
 use App\Services\Reports\ReportExportQueuePayload;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Queue;
 use Illuminate\Routing\Contracts\CallableDispatcher;
 use Illuminate\Routing\Contracts\ControllerDispatcher;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Redirector;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
+use Throwable;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -35,6 +40,8 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->singleton(CallableDispatcher::class, fn ($app) => new ConfidentialCallableDispatcher($app));
         $this->app->singleton(ControllerDispatcher::class, fn ($app) => new ConfidentialControllerDispatcher($app));
+
+        $this->app->singleton(OperationalSignals::class);
 
         $session = $this->app->make(ProductionSessionConfiguration::class);
 
@@ -53,6 +60,30 @@ class AppServiceProvider extends ServiceProvider
     {
         // Register metadata without resolving a queue driver during bootstrap.
         Queue::createPayloadUsing(ReportExportQueuePayload::metadata(...));
+
+        Event::listen(QueryExecuted::class, static function (QueryExecuted $event): void {
+            if (config('operations.enabled') !== true) {
+                return;
+            }
+
+            try {
+                app(OperationalSignals::class)->slow('query', (float) $event->time);
+            } catch (Throwable) {
+                // Never expose SQL or interrupt a completed query.
+            }
+        });
+
+        Event::listen(Looping::class, static function (Looping $event): void {
+            if (config('operations.enabled') !== true) {
+                return;
+            }
+
+            try {
+                app(OperationalSignals::class)->recordWorker($event->connectionName, $event->queue);
+            } catch (Throwable) {
+                // Heartbeat failure must not stop a worker loop.
+            }
+        });
 
         // Preserve Sanctum's checks and close the exact expiration boundary.
         Sanctum::authenticateAccessTokensUsing(

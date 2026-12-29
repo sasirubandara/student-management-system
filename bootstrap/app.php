@@ -9,6 +9,7 @@ use App\Http\Middleware\EnsureAuthenticationVersionIsCurrent;
 use App\Http\Middleware\EnsureProductionSessionPolicy;
 use App\Http\Middleware\EnsureUserHasSupportedRole;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\MeasureOperationalRequest;
 use App\Http\Middleware\SecurityHeaders;
 use App\Logging\ConfidentialLogManager;
 use App\Logging\ProductionDiagnosticFallback;
@@ -33,6 +34,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->remove(TrustProxies::class);
         $middleware->prepend(ConfigureTransportTrust::class);
+        $middleware->append(MeasureOperationalRequest::class);
         $middleware->append(SecurityHeaders::class);
         $middleware->web(prepend: [EnsureProductionSessionPolicy::class]);
 
