@@ -944,6 +944,28 @@ On December 28, 2026, post-merge [Laravel CI run #244](https://github.com/sasiru
 
 See [Production Deployment Readiness](production-deployment.md) for the operator checklist, infrastructure responsibilities, secret rotation, release commands, backup/restore and rollback limitations. These results establish an application and isolated CI checkpoint, not a live production installation or formal security certification.
 
+## Final Security, Privacy and Dependency Assurance
+
+### Validation recovery privacy
+
+In production, ordinary web validation redirects restore only named form values from the request body. The policy is specific to the named route and explicitly rebuilds supported attendance, examination, subject and report filter arrays. Unrecognized routes, read requests, query parameters, credential fields, CSRF tokens, arbitrary nested keys, file uploads and unsupported values are excluded. Only scalar values or null are restored, subject to an 8 KiB individual string limit, a conservative 64 KiB aggregate representation budget and at most 1,000 numeric row indices per supported list. Values beyond these limits are omitted rather than truncated. Forms may require re-entry of omitted values; intentionally retained academic and contact fields remain personal data and depend on the existing encrypted production session configuration.
+
+Validation redirects are restricted to approved HTTPS application authorities, using the existing transport URL policy. Invalid destinations fall back to the login or authenticated dashboard route. The validation errors remain available using the server-selected error bag; JSON responses and non-production validation behavior are unchanged.
+
+### Repository and release privacy
+
+`python3 scripts/security/check_tracked_files.py` checks the committed HEAD tree, including file paths, file types, known runtime and export artifacts, populated secret settings in the two root environment templates, registry credential directives, and selected high-confidence credential signatures. It fails closed on unsupported entries or scan limits and reports fixed finding categories and counts, without printing file contents or matched secrets. The release build executes this gate before creating the package; the archive verifier independently rejects additional runtime artifact patterns outside bundled vendor dependencies.
+
+The scan is a preventive repository policy, not general secret or personal-data detection. It does not scan Git history, untracked files, remote systems, arbitrary credential formats, or licensed dependency internals. Verify suspected findings privately; revoke and rotate exposed credentials immediately and assess any historical exposure before rewriting history. Use synthetic test data and do not commit production records, backups, environment files or secrets.
+
+### Locked dependencies and workflow integrity
+
+The Security and Dependency Assurance workflow runs for pull requests to main, main pushes, weekly and manually. It validates the Composer manifest and lock, audits the locked PHP, frontend and browser-test dependency trees (including development dependencies), and checks that manifests are unchanged. It does not execute package installation scripts or automatically update dependencies. Existing build and integration workflows continue to exercise installed dependencies. CI uses read-only repository permissions, non-persistent checkout credentials and direct action references pinned to reviewed commit SHAs.
+
+Review scheduled audit results, investigate both advisories and audit-service errors, update affected locks through a tested pull request, and review action pin updates separately. Passing audits indicate no findings reported by the participating registries at the time of execution; they are not a guarantee against undisclosed flaws, compromised transitive tooling or all supply-chain risk.
+
+See [Security Policy](../SECURITY.md) for vulnerability reporting. No production systems or real student data are needed for these verification steps.
+
 ## Further Security Improvements
 
 The planned implementation of HTTP security headers, authentication and session lifecycle protection, authorization and resource access control, and input validation and file security hardening is complete.
@@ -952,7 +974,7 @@ Remaining priorities include:
 
 - Monitor token cleanup and review authentication limits against real deployment traffic.
 - Review audit retention and monitoring policies against the actual deployment environment.
-- Automated dependency security checks and regression verification.
+- Review scheduled locked dependency audits, maintain action pins and continue security regression verification.
 - Target-environment deployment validation, operational monitoring, supervised workers and independently rehearsed backup/restore.
 - Continued browser compatibility and database concurrency verification.
 

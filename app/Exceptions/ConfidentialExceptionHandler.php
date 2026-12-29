@@ -4,7 +4,10 @@ namespace App\Exceptions;
 
 use App\Logging\ProductionDiagnostic;
 use App\Logging\ProductionDiagnosticFallback;
+use App\Services\ProductionUrlPolicy;
+use App\Services\ValidationFlashInput;
 use Illuminate\Foundation\Exceptions\Handler;
+use Illuminate\Validation\ValidationException;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -62,6 +65,24 @@ class ConfidentialExceptionHandler extends Handler
         } finally {
             $this->currentlyReporting = $originallyReporting;
         }
+    }
+
+    protected function invalid($request, ValidationException $exception)
+    {
+        if (! $this->isProduction()) {
+            return parent::invalid($request, $exception);
+        }
+
+        $destination = $this->container->make(ProductionUrlPolicy::class)
+            ->secureIntendedDestination($exception->redirectTo ?? url()->previous());
+
+        // Keep normal same-application form recovery, but never send a
+        // validation redirect to an untrusted Referer or arbitrary authority.
+        $destination ??= route($request->user() ? 'dashboard' : 'login');
+
+        return redirect($destination)
+            ->withInput($this->container->make(ValidationFlashInput::class)->forRequest($request))
+            ->withErrors($exception->errors(), $exception->errorBag);
     }
 
     private function isProduction(): bool

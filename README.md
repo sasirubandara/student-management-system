@@ -1531,6 +1531,7 @@ In addition to the standard Laravel CI workflow, the project includes dedicated 
 |---|---|
 | Laravel CI | Application regression testing, dependency audits, frontend build and isolated cached-production release verification, including SQLite migrations. |
 | Report Export Linux Integration | Linux queue-worker processing, export recovery, worker interruption, and Chromium PDF generation. |
+| Security and Dependency Assurance | Tracked-file privacy checks and locked Composer, frontend and browser dependency audits. |
 | MySQL Scheduling Integration | Independent-process MySQL/InnoDB scheduling concurrency and database integrity verification. |
 
 The MySQL Scheduling Integration workflow uses Ubuntu 24.04, PHP 8.4, and an isolated MySQL 8.0 service.
@@ -1590,7 +1591,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Cross-browser integration now exercises authentication, student workflows, Export Center, notifications and authorization with automated accessibility and responsive checks. Continue manual accessibility audits and deployment-specific device/assistive-technology verification.
 - Advanced database integrity: enrollment uniqueness and activation are rechecked under student locks; promotions lock both related classes and the destination year. The MySQL integration suite covers eight additional ordered enrollment, promotion, rollback and related-record races with observed lock waits. See [MySQL Scheduling Integration](docs/mysql-scheduling-integration.md). Further deployment-specific contention and scheduling scenarios remain ongoing verification.
-- Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
+- Review scheduled dependency audit findings, maintain privacy and security regression coverage, and complete target-environment production validation.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
 - Production deployment automation includes checksummed release artifacts, guarded release preparation and activation, and Linux infrastructure templates. See [Deployment Automation](docs/deployment-automation.md). Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity. Opt-in operational health monitoring, queue and scheduler freshness, protected health snapshots and confidential performance diagnostics are implemented; see [Application Monitoring and Operational Reliability](docs/operational-monitoring.md).
@@ -1716,7 +1717,9 @@ Authentication and session security is strengthened through versioned authentica
 
 Input and file security controls include bounded CSV processing, validated private document and report paths, filename sanitization, selected server-controlled attribute protection, and type-safe form restoration. Upload validation is not malware scanning, and canonical paths do not independently establish filesystem-level isolation.
 
-See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations.
+Production validation redirects retain only bounded, form-specific body input; credentials, unknown fields and unrelated query data are excluded. The tracked-file privacy gate checks the reviewed Git tree for prohibited runtime files and selected credential signatures before release packaging. The Security and Dependency Assurance workflow performs locked Composer and npm audits on pull requests, main pushes and a weekly schedule, with read-only checkout and commit-pinned CI actions.
+
+See [Application Security Documentation](docs/security.md) for configuration requirements, verified behavior, and implementation limitations, and [Security Policy](SECURITY.md) for private vulnerability reporting.
 
 ## Project Status
 
