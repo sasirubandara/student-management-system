@@ -22,7 +22,7 @@ if (!engines.includes(engine) || !output || extra.length) {
     process.exit(2);
 }
 
-const report = { schema_version: 1, browser: engine, version: null, checks: [], accessibility: [], page_errors: 0, blocked_external_requests: 0, passed: false };
+const report = { schema_version: 1, browser: engine, version: null, checks: [], accessibility: [], layouts: [], page_errors: 0, blocked_external_requests: 0, passed: false };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const root = await mkdtemp(join(tmpdir(), 'sms-browser-'));
 const nonce = randomBytes(32).toString('hex');
@@ -129,6 +129,8 @@ async function responsive(page, name, heading) {
             viewport: window.innerWidth,
             width: document.documentElement.scrollWidth,
         }));
+        report.layouts.push({ page: name, viewport: layout.viewport, document_width: layout.width });
+        console.log('LAYOUT: ' + name + ' ' + layout.viewport + '/' + layout.width);
         // Horizontal scrolling is allowed inside named data-table regions, not the page.
         assert.ok(layout.width <= layout.viewport + 2, name + ' page has horizontal overflow');
     }
@@ -184,8 +186,16 @@ try {
         await page.getByLabel('Email Address', { exact: true }).focus();
         await page.keyboard.press('Tab');
         assert.equal(await page.getByLabel('Password', { exact: true }).evaluate(el => el === document.activeElement), true);
-        await page.keyboard.press('Tab');
-        assert.equal(await page.getByLabel('Remember me').evaluate(el => el === document.activeElement), true);
+        const remember = page.getByLabel('Remember me');
+        // WebKit's default tab preference skips some non-text controls.
+        // Verify keyboard activation separately rather than assume that preference.
+        if (engine === 'webkit') await remember.focus();
+        else await page.keyboard.press('Tab');
+        assert.equal(await remember.evaluate(el => el === document.activeElement), true);
+        await page.keyboard.press('Space');
+        assert.equal(await remember.isChecked(), true);
+        await page.keyboard.press('Space');
+        assert.equal(await remember.isChecked(), false);
     });
 
     await check('invalid-login-and-accessible-error', async () => {
@@ -202,8 +212,9 @@ try {
         await pathIs(page, '/dashboard');
         await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
         assert.equal(await page.getByRole('link', { name: 'Dashboard', exact: true }).getAttribute('aria-current'), 'page');
-        await page.keyboard.press('Tab');
         const skip = page.getByRole('link', { name: 'Skip to main content', exact: true });
+        if (engine === 'webkit') await skip.focus();
+        else await page.keyboard.press('Tab');
         assert.equal(await skip.evaluate(el => el === document.activeElement), true);
         await page.keyboard.press('Enter');
         assert.equal(await page.locator('#main-content').evaluate(el => el === document.activeElement), true);
