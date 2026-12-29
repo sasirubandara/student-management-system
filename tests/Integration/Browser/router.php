@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
 
 require __DIR__.'/guard.php';
@@ -20,6 +21,15 @@ header('X-Browser-Fixture: '.$nonce);
 
 if ($path === '/__browser_fixture') {
     http_response_code(204);
+
+    return;
+}
+
+if ($path === '/__browser_fixture_export_probe') {
+    $app->make(Kernel::class)->bootstrap();
+    require __DIR__.'/probe.php';
+    header('Content-Type: application/json');
+    echo json_encode(browserExportProbe(), JSON_THROW_ON_ERROR);
 
     return;
 }

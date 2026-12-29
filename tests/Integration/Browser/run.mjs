@@ -50,8 +50,8 @@ async function port() {
 }
 
 function php(command) {
-    execFileSync('php', [join(fixture, 'fixture.php'), command], {
-        cwd: repository, env, stdio: 'ignore', timeout: 120000,
+    return execFileSync('php', [join(fixture, 'fixture.php'), command], {
+        cwd: repository, env, stdio: command === 'verify' ? ['ignore', 'pipe', 'ignore'] : 'ignore', timeout: 120000,
     });
 }
 
@@ -297,6 +297,14 @@ try {
 
     await check('real-export-worker-and-private-download', async () => {
         php('worker');
+        const cliProbe = JSON.parse(php('verify').toString('utf8'));
+        const httpProbe = await fetch(origin + '/__browser_fixture_export_probe', {
+            headers: { 'X-Browser-Fixture': nonce }, redirect: 'manual', signal: AbortSignal.timeout(5000),
+        });
+        const httpResult = await httpProbe.json();
+        console.log('PRIVATE FILE CHECK: ' + JSON.stringify({ cli: cliProbe, http: httpResult }));
+        assert.ok(Object.values(cliProbe).every(value => value === true));
+        assert.ok(Object.values(httpResult).every(value => value === true));
         const row = page.locator('[data-export-row]');
         await row.getByText('Ready to download').waitFor({ timeout: 25000 });
         const link = row.getByRole('link', { name: 'Download attendance report as XLSX' });

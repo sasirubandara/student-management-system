@@ -48,6 +48,13 @@ if (($argv[1] ?? '') === 'worker') {
     exit(0);
 }
 
+if (($argv[1] ?? '') === 'verify') {
+    require __DIR__.'/probe.php';
+    echo json_encode(browserExportProbe(), JSON_THROW_ON_ERROR);
+
+    exit(0);
+}
+
 if (($argv[1] ?? '') === 'expire') {
     if (ReportExportRequest::query()->where('status', ReportExportRequest::STATUS_COMPLETED)->update(['expires_at' => now()->subMinute()]) !== 1) {
         throw new RuntimeException('Expected one completed synthetic export.');

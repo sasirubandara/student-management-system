@@ -22,6 +22,7 @@ function browserFixtureApplication(): Application
 
     $app = require __DIR__.'/../../../bootstrap/app.php';
     $app->useEnvironmentPath($root);
+    $app->useStoragePath($root.'/storage');
 
     return $app;
 }
