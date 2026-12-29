@@ -1582,6 +1582,12 @@ The isolated Playwright suite exercises real Chromium, Firefox and WebKit browse
 
 See the [Browser Testing and Accessibility Guide](docs/browser-testing-accessibility.md) for local setup, workflow coverage, isolation, results and manual review requirements.
 
+## Release Readiness and Acceptance
+
+The automated release rehearsal now verifies the packaged production application against an isolated MySQL database. It checks complete migrations, InnoDB, secure role-based authentication, CSRF boundaries, student registration and duplicate rejection, API token lifecycle, persisted audit records and rejection of changed prepared caches. Cross-browser acceptance also includes attendance and examination result persistence.
+
+See [Final User Acceptance Testing and Release Readiness](docs/release-readiness.md) for the acceptance matrix, evidence requirements, target-environment checklist and go/no-go decision. Successful CI does not establish stakeholder sign-off or live deployment approval.
+
 ## Project Roadmap
 
 Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, Examination Timetable and Scheduling Integration, and the REST API foundation are implemented features. The REST API foundation was merged through PR #56 (Issue #55). See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
@@ -1591,7 +1597,8 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Cross-browser integration now exercises authentication, student workflows, Export Center, notifications and authorization with automated accessibility and responsive checks. Continue manual accessibility audits and deployment-specific device/assistive-technology verification.
 - Advanced database integrity: enrollment uniqueness and activation are rechecked under student locks; promotions lock both related classes and the destination year. The MySQL integration suite covers eight additional ordered enrollment, promotion, rollback and related-record races with observed lock waits. See [MySQL Scheduling Integration](docs/mysql-scheduling-integration.md). Further deployment-specific contention and scheduling scenarios remain ongoing verification.
-- Review scheduled dependency audit findings, maintain privacy and security regression coverage, and complete target-environment production validation.
+- Review scheduled dependency audit findings and maintain privacy and security regression coverage.
+- Complete stakeholder acceptance and authorized target-environment validation using [Release Readiness and Acceptance](docs/release-readiness.md) before publishing the first stable release.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
 - Production deployment automation includes checksummed release artifacts, guarded release preparation and activation, and Linux infrastructure templates. See [Deployment Automation](docs/deployment-automation.md). Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity. Opt-in operational health monitoring, queue and scheduler freshness, protected health snapshots and confidential performance diagnostics are implemented; see [Application Monitoring and Operational Reliability](docs/operational-monitoring.md).
