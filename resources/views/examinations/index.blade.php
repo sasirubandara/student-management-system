@@ -10,7 +10,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="page-container students-page">
+    <main class="page-container students-page" id="main-content" tabindex="-1">
 
         <header class="page-header">
             <div>

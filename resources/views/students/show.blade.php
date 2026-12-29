@@ -10,7 +10,7 @@
 </head>
 <body>
     <x-authenticated-navigation />
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
 
         <!-- Page header -->
         <header class="students-page__header">
@@ -65,7 +65,7 @@
         </header>
 
         @if (session('success'))
-    <div class="student-edit-form__success">
+    <div class="student-edit-form__success" role="status">
         {{ session('success') }}
     </div>
         @endif

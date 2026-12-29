@@ -12,7 +12,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="page-container">
+    <main class="page-container" id="main-content" tabindex="-1">
 
         <header class="page-header">
             <h1>Import Students from CSV</h1>

@@ -12,7 +12,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="page-container students-page dashboard-page">
+    <main class="page-container students-page dashboard-page" id="main-content" tabindex="-1">
 
         <header class="page-header">
             <div>
@@ -545,17 +545,17 @@
                 </a>
             </header>
 
-            <div class="table-responsive">
+            <div class="table-responsive" role="region" aria-label="Upcoming examinations" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Examination</th>
-                            <th>Teacher</th>
-                            <th>Class</th>
-                            <th>Subject</th>
-                            <th>Date</th>
+                            <th scope="col">Examination</th>
+                            <th scope="col">Teacher</th>
+                            <th scope="col">Class</th>
+                            <th scope="col">Subject</th>
+                            <th scope="col">Date</th>
                         </tr>
                     </thead>
 
@@ -617,16 +617,16 @@
                 </a>
             </header>
 
-            <div class="table-responsive">
+            <div class="table-responsive" role="region" aria-label="Recent students" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Student Number</th>
-                            <th>Name</th>
-                            <th>Email</th>
-                            <th>Status</th>
+                            <th scope="col">Student Number</th>
+                            <th scope="col">Name</th>
+                            <th scope="col">Email</th>
+                            <th scope="col">Status</th>
                         </tr>
                     </thead>
 
@@ -685,16 +685,16 @@
                 </a>
             </header>
 
-            <div class="table-responsive">
+            <div class="table-responsive" role="region" aria-label="Recent enrollments" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Student Number</th>
-                            <th>Academic Class</th>
-                            <th>Enrollment Date</th>
-                            <th>Status</th>
+                            <th scope="col">Student Number</th>
+                            <th scope="col">Academic Class</th>
+                            <th scope="col">Enrollment Date</th>
+                            <th scope="col">Status</th>
                         </tr>
                     </thead>
 
@@ -750,16 +750,16 @@
                 </a>
             </header>
 
-            <div class="table-responsive">
+            <div class="table-responsive" role="region" aria-label="Recent teaching assignments" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Teacher</th>
-                            <th>Class</th>
-                            <th>Subject</th>
-                            <th>Date</th>
+                            <th scope="col">Teacher</th>
+                            <th scope="col">Class</th>
+                            <th scope="col">Subject</th>
+                            <th scope="col">Date</th>
                         </tr>
                     </thead>
 

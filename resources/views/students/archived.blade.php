@@ -12,7 +12,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
 
         <!-- Page header -->
         <header class="students-page__header">
@@ -57,19 +57,19 @@
 
         @else
 
-            <div class="students-page__table-wrapper">
+            <div class="students-page__table-wrapper" role="region" aria-label="Archived student records" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Student Number</th>
-                            <th>Full Name</th>
-                            <th>Email</th>
-                            <th>Phone</th>
-                            <th>Enrollment Date</th>
-                            <th>Archived On</th>
-                            <th>Action</th>
+                            <th scope="col">Student Number</th>
+                            <th scope="col">Full Name</th>
+                            <th scope="col">Email</th>
+                            <th scope="col">Phone</th>
+                            <th scope="col">Enrollment Date</th>
+                            <th scope="col">Archived On</th>
+                            <th scope="col">Action</th>
                         </tr>
                     </thead>
 

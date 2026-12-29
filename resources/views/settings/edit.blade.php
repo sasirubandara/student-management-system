@@ -16,7 +16,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="settings-page">
+    <main class="settings-page" id="main-content" tabindex="-1">
 
         <header class="settings-page__header">
             <div>

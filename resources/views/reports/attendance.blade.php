@@ -11,7 +11,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="reports-page">
+    <main class="reports-page" id="main-content" tabindex="-1">
 
         <header class="report-header">
             <div>
@@ -234,22 +234,22 @@
 
             <h2>Attendance Session Records</h2>
 
-            <div class="report-table-wrapper">
+            <div class="report-table-wrapper" role="region" aria-label="Attendance report records" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Date</th>
-                            <th>Class</th>
-                            <th>Subject</th>
-                            <th>Teacher</th>
-                            <th>Total</th>
-                            <th>Present</th>
-                            <th>Absent</th>
-                            <th>Late</th>
-                            <th>Excused</th>
-                            <th>Details</th>
+                            <th scope="col">Date</th>
+                            <th scope="col">Class</th>
+                            <th scope="col">Subject</th>
+                            <th scope="col">Teacher</th>
+                            <th scope="col">Total</th>
+                            <th scope="col">Present</th>
+                            <th scope="col">Absent</th>
+                            <th scope="col">Late</th>
+                            <th scope="col">Excused</th>
+                            <th scope="col">Details</th>
                         </tr>
                     </thead>
 

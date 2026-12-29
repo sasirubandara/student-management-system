@@ -10,7 +10,7 @@
 </head>
 <body>
     <x-authenticated-navigation />
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
 
         <!-- Page header -->
         <header class="students-page__header">
@@ -36,7 +36,7 @@
 
                 <!-- Validation errors -->
                 @if ($errors->any())
-                    <div class="student-edit-form__errors">
+                    <div class="student-edit-form__errors" role="alert">
                         <strong>Please correct the following errors:</strong>
 
                         <ul>
@@ -60,14 +60,14 @@
                             <input
                                 type="text"
                                 id="first_name"
-                                name="first_name"
+                                name="first_name" @error('first_name') aria-invalid="true" aria-describedby="first_name-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('first_name', $student->first_name) }}"
                                 maxlength="100"
                                 required
                             >
 
                             @error('first_name')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="first_name-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -79,14 +79,14 @@
                             <input
                                 type="text"
                                 id="last_name"
-                                name="last_name"
+                                name="last_name" @error('last_name') aria-invalid="true" aria-describedby="last_name-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('last_name', $student->last_name) }}"
                                 maxlength="100"
                                 required
                             >
 
                             @error('last_name')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="last_name-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -98,12 +98,12 @@
                             <input
                                 type="date"
                                 id="date_of_birth"
-                                name="date_of_birth"
+                                name="date_of_birth" @error('date_of_birth') aria-invalid="true" aria-describedby="date_of_birth-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('date_of_birth', $student->date_of_birth ? \Illuminate\Support\Carbon::parse($student->date_of_birth)->format('Y-m-d') : '') }}"
                             >
 
                             @error('date_of_birth')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="date_of_birth-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -126,13 +126,13 @@
                             <input
                                 type="email"
                                 id="email"
-                                name="email"
+                                name="email" @error('email') aria-invalid="true" aria-describedby="email-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('email', $student->email) }}"
                                 maxlength="255"
                             >
 
                             @error('email')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="email-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -144,13 +144,13 @@
                             <input
                                 type="text"
                                 id="phone"
-                                name="phone"
+                                name="phone" @error('phone') aria-invalid="true" aria-describedby="phone-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('phone', $student->phone) }}"
                                 maxlength="30"
                             >
 
                             @error('phone')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="phone-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -175,14 +175,14 @@
                             <input
                                 type="text"
                                 id="student_number"
-                                name="student_number"
+                                name="student_number" @error('student_number') aria-invalid="true" aria-describedby="student_number-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('student_number', $student->student_number) }}"
                                 maxlength="20"
                                 required
                             >
 
                             @error('student_number')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="student_number-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -196,13 +196,13 @@
                             <input
                                 type="date"
                                 id="enrollment_date"
-                                name="enrollment_date"
+                                name="enrollment_date" @error('enrollment_date') aria-invalid="true" aria-describedby="enrollment_date-error" @enderror
                                 value="{{ \App\Support\FormInput::scalar('enrollment_date', \Illuminate\Support\Carbon::parse($student->enrollment_date)->format('Y-m-d')) }}"
                                 required
                             >
 
                             @error('enrollment_date')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="enrollment_date-error">
                                     {{ $message }}
                                 </span>
                             @enderror
@@ -211,7 +211,7 @@
                         <div class="student-edit-form__field">
                             <label for="status">Student Status</label>
 
-                            <select id="status" name="status" required>
+                            <select id="status" name="status" @error('status') aria-invalid="true" aria-describedby="status-error" @enderror required>
                                 <option value="active"
                                     @selected(\App\Support\FormInput::scalar('status', $student->status) === 'active')>
                                     Active
@@ -224,7 +224,7 @@
                             </select>
 
                             @error('status')
-                                <span class="student-edit-form__error">
+                                <span class="student-edit-form__error" id="status-error">
                                     {{ $message }}
                                 </span>
                             @enderror

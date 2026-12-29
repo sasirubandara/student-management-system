@@ -1,0 +1,36 @@
+<?php
+
+use Illuminate\Http\Request;
+
+require __DIR__.'/guard.php';
+
+$nonce = getenv('BROWSER_FIXTURE_NONCE');
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+
+if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
+    || ! is_string($nonce) || ! hash_equals($nonce, $_SERVER['HTTP_X_BROWSER_FIXTURE'] ?? '')) {
+    http_response_code(404);
+
+    return;
+}
+
+$app = browserFixtureApplication();
+header('X-Browser-Fixture: '.$nonce);
+
+if ($path === '/__browser_fixture') {
+    http_response_code(204);
+
+    return;
+}
+
+// Permit only actual built assets inside public/build; never expose storage.
+$build = realpath(__DIR__.'/../../../public/build');
+$file = is_string($path) && str_starts_with($path, '/build/')
+    ? realpath(__DIR__.'/../../../public'.$path)
+    : false;
+
+if (is_string($build) && is_string($file) && str_starts_with($file, $build.DIRECTORY_SEPARATOR) && is_file($file)) {
+    return false;
+}
+
+$app->handleRequest(Request::capture());
