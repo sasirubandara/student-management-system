@@ -274,6 +274,47 @@ try {
         await (await search(page, 'E2E-NEW')).waitFor();
     });
 
+    await check('attendance-marking-and-persisted-recovery', async () => {
+        await visit(page, '/attendance-sessions', 'Attendance Management');
+        await page.getByRole('link', { name: 'View', exact: true }).click();
+        await page.getByRole('heading', { name: 'Attendance Session', exact: true }).waitFor();
+        const field = page.locator('select[name="attendances[0][status]"]');
+        await field.selectOption('late');
+        await page.locator('input[name="attendances[0][remarks]"]').fill('Synthetic acceptance remark');
+        await page.getByRole('button', { name: 'Save Attendance', exact: true }).click();
+        await page.getByText('Student attendance saved successfully.').waitFor();
+        await page.reload();
+        assert.equal(await field.inputValue(), 'late');
+        assert.equal(await page.locator('input[name="attendances[0][remarks]"]').inputValue(), 'Synthetic acceptance remark');
+        await field.selectOption('present');
+        await page.getByRole('button', { name: 'Save Attendance', exact: true }).click();
+        await page.getByText('Student attendance saved successfully.').waitFor();
+        assert.equal(await field.inputValue(), 'present');
+    });
+
+    await check('examination-creation-results-and-grade-persistence', async () => {
+        await visit(page, '/examinations/create', 'Create Examination');
+        await page.locator('#teaching_assignment_id').selectOption({ index: 1 });
+        await page.locator('#title').fill('Synthetic Acceptance Examination');
+        await page.locator('#exam_type').selectOption('quiz');
+        await page.locator('#exam_date').fill('2026-02-02');
+        await page.getByRole('button', { name: 'Create Examination', exact: true }).click();
+        await page.getByText('Examination created successfully.').waitFor();
+        await page.getByRole('heading', { name: 'Synthetic Acceptance Examination', exact: true }).waitFor();
+        const marks = page.locator('input[name="results[0][marks_obtained]"]');
+        await marks.fill('82');
+        await page.getByRole('button', { name: 'Save Examination Results', exact: true }).click();
+        await page.getByText('Examination results saved successfully.').waitFor();
+        await page.reload();
+        assert.equal(Number(await marks.inputValue()), 82);
+        await page.getByRole('row').filter({ hasText: 'E2E-EXISTING' }).filter({ hasText: 'Passed' }).waitFor();
+        await marks.fill('30');
+        await page.getByRole('button', { name: 'Save Examination Results', exact: true }).click();
+        await page.getByText('Examination results saved successfully.').waitFor();
+        await page.getByRole('row').filter({ hasText: 'E2E-EXISTING' }).filter({ hasText: 'Failed' }).waitFor();
+        assert.equal(Number(await marks.inputValue()), 30);
+    });
+
     let exportPath;
     await check('export-queue-polling-and-rate-limit-feedback', async () => {
         await visit(page, '/reports/attendance', 'Attendance Reports');

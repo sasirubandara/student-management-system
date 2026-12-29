@@ -135,6 +135,6 @@ If verification fails, do not activate the release. Keep the previous known-good
 
 ## 8. Engineering evidence
 
-The CI workflow uses synthetic credentials and isolated configuration-cache files. It checks production configuration and runtime boundaries, builds production assets, verifies release caches and the Vite manifest, compiles Blade views, and applies migrations to a disposable SQLite database. Dedicated MySQL and Linux report-export integration workflows run separately for pull requests.
+The CI workflow uses synthetic credentials and isolated configuration-cache files. It checks production configuration and runtime boundaries, builds production assets, verifies release caches and the Vite manifest, compiles Blade views, and applies migrations to a disposable SQLite database. Dedicated MySQL and Linux report-export integration workflows run separately for pull requests. Release automation also migrates an isolated MySQL service and exercises the prepared production package, including authentication, student registration, API token revocation and audit persistence. Use the [Release Readiness and Acceptance](release-readiness.md) checklist for the final target decision.
 
 The latest measured test totals and CI links are recorded in the repository's security documentation and pull request. CI does not establish production infrastructure compatibility, real workload capacity, formal compliance, or live deployment completion.

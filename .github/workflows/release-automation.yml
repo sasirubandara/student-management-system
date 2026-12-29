@@ -20,7 +20,23 @@ jobs:
   release:
     name: Build and rehearse production release
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: synthetic-release-root-password
+          MYSQL_DATABASE: release_acceptance_ci
+          MYSQL_USER: sms_release_ci
+          MYSQL_PASSWORD: synthetic-ci-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -psynthetic-release-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,13 +58,15 @@ jobs:
         run: |
           bash -n scripts/deploy/build-release.sh
           python3 tests/Integration/Deployment/test_release.py
+          python3 tests/Integration/Deployment/test_acceptance.py
+          php -l tests/Integration/Deployment/acceptance.php
 
       - name: Build checksummed production release
         run: |
           mkdir -m 700 "$RUNNER_TEMP/release-artifacts"
           bash scripts/deploy/build-release.sh "$RUNNER_TEMP/release-artifacts"
 
-      - name: Rehearse staging, preparation and activation with synthetic configuration
+      - name: Rehearse packaged production deployment and functional acceptance
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +88,9 @@ jobs:
           for source, target in {
               'APP_KEY=\n': 'APP_KEY=base64:' + base64.b64encode(b'x' * 32).decode() + '\n',
               'APP_URL=\n': 'APP_URL=https://student-management.example.test\n',
-              'DB_USERNAME=\n': 'DB_USERNAME=sms_ci\n',
+              'DB_DATABASE=student_management\n': 'DB_DATABASE=release_acceptance_ci\n',
+              'DB_USERNAME=\n': 'DB_USERNAME=sms_release_ci\n',
+              'SECURITY_TRUSTED_PROXIES=\n': 'SECURITY_TRUSTED_PROXIES=127.0.0.1\n',
               'DB_PASSWORD=\n': 'DB_PASSWORD=synthetic-ci-password\n',
               'CACHE_PREFIX=\n': 'CACHE_PREFIX=sms-release-ci:\n',
           }.items():
@@ -84,7 +104,7 @@ jobs:
           test "$filename" = "$(basename "$artifact")"
           python3 scripts/deploy/release.py stage "$root" "$commit" "$artifact" "$digest"
           python3 scripts/deploy/release.py prepare "$root" "$commit"
-          python3 scripts/deploy/release.py activate "$root" "$commit" --confirm "$commit" --schema-compatible
+          python3 tests/Integration/Deployment/acceptance.py "$root" "$commit"
           test "$(readlink "$root/current")" = "releases/$commit"
           test ! -e "$root/current/node_modules"
           test ! -e "$root/current/tests"
