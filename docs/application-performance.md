@@ -11,7 +11,7 @@ The read-path improvements retain existing authorization, soft-delete visibility
 | Dashboard enrollment aggregates | 2 | 1 |
 | Attendance or examination report pagination totals | 2 | 1 |
 
-These are isolated SQL aggregate counts, not total HTTP request queries or latency measurements. The dashboard groups status counts and derives totals from those same results. Archived counts remain administrator-only. Report totals reuse the length-aware paginator; global summaries still cover all matching records.
+These are isolated SQL aggregate counts, not total HTTP request queries or latency measurements. The dashboard consolidates directory counts with conditional aggregates and derives enrollment totals from the grouped enrollment counts. Archived counts remain administrator-only. Report totals reuse the length-aware paginator; global summaries still cover all matching records.
 
 ## Database read paths
 

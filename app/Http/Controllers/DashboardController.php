@@ -255,14 +255,15 @@ class DashboardController extends Controller
     private function directoryStats(Builder $query, string $active, string $inactive): array
     {
         $counts = $query
-            ->select('status', DB::raw('COUNT(*) as total'))
-            ->groupBy('status')
-            ->pluck('total', 'status');
+            ->selectRaw('COUNT(*) as total')
+            ->selectRaw('SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as active', [$active])
+            ->selectRaw('SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as inactive', [$inactive])
+            ->first();
 
         return [
-            'total' => (int) $counts->sum(),
-            'active' => (int) $counts->get($active, 0),
-            'inactive' => (int) $counts->get($inactive, 0),
+            'total' => (int) $counts->total,
+            'active' => (int) $counts->active,
+            'inactive' => (int) $counts->inactive,
         ];
     }
 }
