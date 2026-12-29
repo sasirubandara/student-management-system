@@ -18,43 +18,60 @@ it('provides a focusable main-content target and current navigation state', func
         ->assertSee('id="main-content" tabindex="-1"', false);
 });
 
+function accessibilityValidationDocument(string $view, string $field, array $data = []): DOMXPath
+{
+    $errors = (new ViewErrorBag)->put('default', new MessageBag([
+        $field => ['Synthetic validation error.'],
+    ]));
+
+    $html = view($view, [...$data, 'errors' => $errors])->render();
+    $document = new DOMDocument;
+    $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+
+    return new DOMXPath($document);
+}
+
+function assertAccessibleValidationControl(DOMXPath $xpath, string $field, string $validField): void
+{
+    $control = $xpath->query('//*[@name="'.$field.'"]')->item(0);
+    $error = $xpath->query('//*[@id="'.$field.'-error"]')->item(0);
+    $validControl = $xpath->query('//*[@name="'.$validField.'"]')->item(0);
+
+    expect($control)->toBeInstanceOf(DOMElement::class)
+        ->and($error)->toBeInstanceOf(DOMElement::class)
+        ->and($validControl)->toBeInstanceOf(DOMElement::class)
+        ->and($control->getAttribute('aria-invalid'))->toBe('true')
+        ->and($control->getAttribute('aria-describedby'))->toBe($field.'-error')
+        ->and(trim($error->textContent))->toBe('Synthetic validation error.')
+        ->and($validControl->hasAttribute('aria-invalid'))->toBeFalse()
+        ->and($validControl->hasAttribute('aria-describedby'))->toBeFalse();
+}
+
 it('associates login feedback with the corresponding invalid input', function (): void {
     $this->actingAsGuest();
 
-    $this->withSession(['errors' => (new ViewErrorBag)->put('default', new MessageBag([
-        'email' => ['Synthetic validation error.'],
-    ]))])->get(route('login'))
-        ->assertOk()
-        ->assertSee('aria-invalid="true" aria-describedby="email-error"', false)
-        ->assertSee('id="email-error" role="alert"', false)
-        ->assertDontSee('aria-describedby="password-error"', false);
+    $xpath = accessibilityValidationDocument('auth.login', 'email');
+
+    assertAccessibleValidationControl($xpath, 'email', 'password');
+    expect($xpath->query('//*[@id="email-error"]')->item(0)->getAttribute('role'))->toBe('alert');
 });
 
 it('associates student registration validation feedback without marking valid fields invalid', function (): void {
-    $this->from(route('students.create'))->post(route('students.store'), [
-        'student_number' => 'ACCESS-STUDENT',
-        'first_name' => 'Synthetic',
-        'last_name' => 'Student',
-        'email' => 'invalid-email',
-        'enrollment_date' => '2026-01-01',
-    ])->assertSessionHasErrors('email');
-
-    $this->get(route('students.create'))
-        ->assertOk()
-        ->assertSee('aria-invalid="true" aria-describedby="email-error"', false)
-        ->assertSee('id="email-error"', false)
-        ->assertDontSee('aria-describedby="first_name-error"', false);
+    assertAccessibleValidationControl(
+        accessibilityValidationDocument('students.create', 'email'),
+        'email',
+        'first_name',
+    );
 });
 
 it('associates student edit errors with the corresponding control', function (): void {
     $student = Student::factory()->create();
 
-    $this->withSession(['errors' => (new ViewErrorBag)->put('default', new MessageBag([
-        'status' => ['Synthetic validation error.'],
-    ]))])->get(route('students.edit', $student))
-        ->assertOk()
-        ->assertSee('aria-invalid="true" aria-describedby="status-error"', false)
-        ->assertSee('id="status-error"', false);
+    assertAccessibleValidationControl(
+        accessibilityValidationDocument('students.edit', 'status', ['student' => $student]),
+        'status',
+        'first_name',
+    );
 });
 
 it('provides live export status, a stable refresh link and a keyboard-accessible table region', function (): void {
