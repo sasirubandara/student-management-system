@@ -1,0 +1,66 @@
+name: Stable Release Publication
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+      pull_request:
+        description: Merged release preparation pull request number
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: stable-release-publication
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release evidence and exact archive
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.evidence.outputs.run_id }}
+      digest: ${{ steps.evidence.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify reviewed release
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          RELEASE_PR: ${{ inputs.pull_request }}
+        run: python3 scripts/deploy/publish_release.py verify
+  publish:
+    name: Publish verified stable release
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Publish reviewed release and verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+          RELEASE_PR: ${{ inputs.pull_request }}
+          VERIFIED_RUN: ${{ needs.verify.outputs.run_id }}
+          VERIFIED_DIGEST: ${{ needs.verify.outputs.digest }}
+        run: python3 scripts/deploy/publish_release.py publish

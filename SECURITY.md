@@ -1,8 +1,8 @@
 # Security Policy
 
-## Supported development branch
+## Release and security maintenance
 
-Security fixes are maintained on the `main` branch while the project is in active development. Older development snapshots are not maintained as separate supported release lines.
+The initial stable software release is v1.0.0. Security fixes are maintained through reviewed changes on the `main` branch; consult the release history for published fixes. Older development snapshots are not separately maintained. No contractual security-support period or response-time guarantee is established.
 
 ## Reporting a vulnerability
 

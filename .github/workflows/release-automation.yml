@@ -59,6 +59,8 @@ jobs:
           bash -n scripts/deploy/build-release.sh
           python3 tests/Integration/Deployment/test_release.py
           python3 tests/Integration/Deployment/test_acceptance.py
+          python3 tests/Integration/Deployment/test_publication.py
+          python3 scripts/deploy/publish_release.py metadata
           php -l tests/Integration/Deployment/acceptance.php
 
       - name: Build checksummed production release

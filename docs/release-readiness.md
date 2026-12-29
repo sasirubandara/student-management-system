@@ -55,4 +55,4 @@ A failing acceptance or release check must block promotion. Preserve the previou
 
 See [Production Deployment Readiness](production-deployment.md), [Deployment Automation](deployment-automation.md), [Backup and Recovery](backup-recovery.md), [Browser Testing and Accessibility](browser-testing-accessibility.md), [Load Testing](load-testing.md) and [Security](security.md) for detailed procedures and limitations.
 
-The repository does not provision a production environment, grant stakeholder approval, or publish a version tag automatically.
+The [stable release publication procedure](release-distribution.md) verifies the reviewed release commit and artifact before publishing a version tag. A software distribution is distinct from production authorization: the repository does not provision a production environment or grant stakeholder approval.

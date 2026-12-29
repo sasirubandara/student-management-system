@@ -6,6 +6,10 @@ A web-based Student Management System built with PHP and Laravel. The applicatio
 
 This project is developed incrementally as a learning and software development portfolio project, with an emphasis on maintainable code, application security, automated testing, and professional Git workflows. The application includes a secure asynchronous academic PDF/XLSX export backend and user-facing Export Center, dedicated Linux report export integration tests, and automated MySQL scheduling concurrency regression tests.
 
+## Stable Release
+
+**v1.0.0** — initial stable software distribution. Obtain the tagged source and verified production package from [GitHub Releases](https://github.com/sasirubandara/student-management-system/releases/tag/v1.0.0). See the [changelog](CHANGELOG.md), [release distribution guide](docs/release-distribution.md) and [release readiness checklist](docs/release-readiness.md). The release is not a live production deployment or institutional acceptance certification.
+
 ## Features
 
 ### Student Management
@@ -956,7 +960,11 @@ Before installing the application, ensure that the following tools are available
 
 ## Installation and Setup
 
+The following steps are for a fresh local development installation with synthetic data. Do not reuse these commands to reset a production environment; use the [production deployment procedure](docs/production-deployment.md) and [release distribution guide](docs/release-distribution.md).
+
 ### 1. Clone the repository
+
+For the stable release, clone the version tag with `git clone --branch v1.0.0 --single-branch https://github.com/sasirubandara/student-management-system.git`. For ongoing development, clone the default branch:
 
 ```bash
 git clone https://github.com/sasirubandara/student-management-system.git
@@ -1588,7 +1596,9 @@ The automated release rehearsal now verifies the packaged production application
 
 See [Final User Acceptance Testing and Release Readiness](docs/release-readiness.md) for the acceptance matrix, evidence requirements, target-environment checklist and go/no-go decision. Successful CI does not establish stakeholder sign-off or live deployment approval.
 
-## Project Roadmap
+## Maintenance and Deployment Roadmap
+
+The v1.0.0 scope concludes the planned initial development cycle. Ongoing work consists of dependency and security maintenance, deployment-specific verification and future improvements through reviewed issues.
 
 Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, Examination Timetable and Scheduling Integration, and the REST API foundation are implemented features. The REST API foundation was merged through PR #56 (Issue #55). See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
 
@@ -1598,7 +1608,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Cross-browser integration now exercises authentication, student workflows, Export Center, notifications and authorization with automated accessibility and responsive checks. Continue manual accessibility audits and deployment-specific device/assistive-technology verification.
 - Advanced database integrity: enrollment uniqueness and activation are rechecked under student locks; promotions lock both related classes and the destination year. The MySQL integration suite covers eight additional ordered enrollment, promotion, rollback and related-record races with observed lock waits. See [MySQL Scheduling Integration](docs/mysql-scheduling-integration.md). Further deployment-specific contention and scheduling scenarios remain ongoing verification.
 - Review scheduled dependency audit findings and maintain privacy and security regression coverage.
-- Complete stakeholder acceptance and authorized target-environment validation using [Release Readiness and Acceptance](docs/release-readiness.md) before publishing the first stable release.
+- Complete stakeholder acceptance and authorized target-environment validation using [Release Readiness and Acceptance](docs/release-readiness.md) before deploying the stable software on a real production host.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
 - Production deployment automation includes checksummed release artifacts, guarded release preparation and activation, and Linux infrastructure templates. See [Deployment Automation](docs/deployment-automation.md). Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity. Opt-in operational health monitoring, queue and scheduler freshness, protected health snapshots and confidential performance diagnostics are implemented; see [Application Monitoring and Operational Reliability](docs/operational-monitoring.md).
@@ -1730,7 +1740,7 @@ See [Application Security Documentation](docs/security.md) for configuration req
 
 ## Project Status
 
-**Latest verified production-readiness checkpoint:** On December 28, 2026, post-merge Laravel CI run [244](https://github.com/sasirubandara/student-management-system/actions/runs/52261825547) on main commit `865623b` passed **4,475 tests with 25,887 assertions and zero failures** (93.13 seconds). The CI workflow also passed Laravel Pint, Composer validation/platform requirements/audit, npm audit, Vite production build, cached-production release verification, Blade compilation and disposable SQLite migrations. This is a verified engineering checkpoint, not a live production deployment or performance benchmark.
+**Pre-release engineering checkpoint:** On December 29, 2026, [post-merge Laravel CI](https://github.com/sasirubandara/student-management-system/actions/runs/52484554432) on main commit `1a1a587` passed **4,638 tests with 26,446 assertions and zero failures** (100.26 seconds). [Release Automation](https://github.com/sasirubandara/student-management-system/actions/runs/52484554435) passed 23 packaged MySQL acceptance checkpoints, and all 12 browser journeys passed across Chromium, Firefox and WebKit. The published release notes link the exact version commit and its subsequent verification evidence. These are engineering checkpoints, not live production deployment or performance benchmarks.
 
 **Current status:** Academic timetable and scheduling management, examination timetable and scheduling integration, REST API foundation, student management, student CSV import and export, student document management, teacher management, academic year and term management, academic class management and calendar integration, subject management, class-subject assignment, teacher-class-subject assignment, student enrollment management, student promotion and academic progression, attendance management, examination and grade management, academic reports **with PDF/XLSX downloads**, dashboard and statistics, audit logs and activity history, in-app notifications, authentication, role-based authorization, user management, account activation, user profile/account settings, advanced search and filtering, dashboard analytics, Notification Center enhancements, and application settings and configuration management have been implemented.
 

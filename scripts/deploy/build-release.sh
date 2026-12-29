@@ -18,7 +18,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 # Export only reviewed tracked source. No local .env, caches, git metadata,
 # untracked files, CI fixtures, or previous dependencies are copied.
-git -C "$repo" archive "$commit" app artisan bootstrap composer.json composer.lock \
+git -C "$repo" archive "$commit" VERSION CHANGELOG.md app artisan bootstrap composer.json composer.lock \
     config database package.json package-lock.json .npmrc public resources routes \
     scripts/backup storage vite.config.js | tar -xf - -C "$work"
 (
