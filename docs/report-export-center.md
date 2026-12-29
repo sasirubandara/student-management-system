@@ -1,8 +1,6 @@
 # Academic Report Export Center
 
-**Status:** Implemented on the feature branch for
-[Issue #60](https://github.com/sasirubandara/student-management-system/issues/60).
-Not yet merged into `main`.
+**Status:** Released in v1.0.0. Implemented under [Issue #60](https://github.com/sasirubandara/student-management-system/issues/60) and merged through [PR #63](https://github.com/sasirubandara/student-management-system/pull/63).
 
 ## Overview
 
@@ -117,11 +115,4 @@ The Issue #60 feature branch was verified on December 4, 2026:
 These checks establish local automated verification, not production
 deployment certification.
 
-Browser interaction testing and real Linux queue-worker behavior
-require separate verification.
-
-## Follow-up
-
-See [Issue #62](https://github.com/sasirubandara/student-management-system/issues/62)
-for Linux worker timeout, interruption, resource usage, and optional
-Chromium integration verification.
+Subsequent Linux worker integration was completed through [PR #64](https://github.com/sasirubandara/student-management-system/pull/64) (Issue #62); cross-browser Export Center journeys were added through [PR #98](https://github.com/sasirubandara/student-management-system/pull/98) (Issue #97). See the [browser testing and accessibility guide](browser-testing-accessibility.md) and [release readiness guide](release-readiness.md) for current verification scope. Live workload capacity and target-environment resource requirements remain unverified.
