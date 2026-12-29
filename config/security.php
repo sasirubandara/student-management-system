@@ -67,13 +67,14 @@ return [
         |--------------------------------------------------------------------------
         |
         | Report-only mode allows browser compatibility evaluation without
-        | blocking existing frontend resources. Enforcement is intentionally
-        | deferred until the frontend has been prepared and verified.
+        | blocking existing frontend resources. The fixed enforcement profile is
+        | separately opt-in; use a production asset build before activation.
         |
         */
 
         'csp' => [
             'report_only' => env('SECURITY_CSP_REPORT_ONLY'),
+            'enforce_enabled' => env('SECURITY_CSP_ENFORCE_ENABLED', false),
         ],
 
     ],

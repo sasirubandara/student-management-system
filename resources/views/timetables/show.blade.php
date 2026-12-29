@@ -66,7 +66,7 @@
                     <form
                         action="{{ route('timetables.destroy', $timetableEntry) }}"
                         method="POST"
-                        onsubmit="return confirm('Delete this timetable entry?');"
+                        data-confirm="Delete this timetable entry?"
                     >
                         @csrf
                         @method('DELETE')

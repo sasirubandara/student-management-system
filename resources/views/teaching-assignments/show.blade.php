@@ -43,7 +43,7 @@
                     <form
                         action="{{ route('teaching-assignments.destroy', $teachingAssignment) }}"
                         method="POST"
-                        onsubmit="return confirm('Are you sure you want to remove this teaching assignment?');"
+                        data-confirm="Are you sure you want to remove this teaching assignment?"
                     >
                         @csrf
                         @method('DELETE')

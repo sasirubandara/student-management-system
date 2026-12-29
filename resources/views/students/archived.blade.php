@@ -112,7 +112,7 @@
                                         <form
                                             action="{{ route('students.restore', $student) }}"
                                             method="POST"
-                                            onsubmit="return confirm('Are you sure you want to restore this student?');"
+                                            data-confirm="Are you sure you want to restore this student?"
                                         >
                                             @csrf
 

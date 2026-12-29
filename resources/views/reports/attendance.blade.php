@@ -28,7 +28,7 @@
                 <button
                     type="button"
                     class="students-page__button"
-                    onclick="window.print()"
+                    data-print
                 >
                     Print Current View
                 </button>

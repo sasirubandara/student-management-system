@@ -93,36 +93,9 @@ Setting the maximum age to zero sends a policy removal instruction when HSTS rem
 
 ## Content Security Policy
 
-Strict Content Security Policy enforcement is intentionally deferred.
+CSP enforcement is explicitly opt-in through `SECURITY_CSP_ENFORCE_ENABLED=true`. The fixed policy permits same-origin scripts, styles, images, fonts and connections; it denies frames, objects and base URLs, and restricts form actions to same-origin. Interactive handlers are external Vite modules. The application does not require blanket inline script or style exceptions.
 
-The existing application uses:
-
-- Vite-generated frontend assets.
-- Inline JavaScript in selected application pages.
-- Inline event handlers for forms and report printing.
-- Inline styles for selected interface components.
-- Embedded styles in academic report templates.
-- Locally integrated fonts.
-
-Introducing strict CSP enforcement without preparing these resources could disrupt existing functionality.
-
-### Optional Report-Only Policy
-
-An optional report-only policy can be configured through the environment:
-
-```dotenv
-SECURITY_CSP_REPORT_ONLY="default-src 'self'; object-src 'none'; base-uri 'self'"
-```
-
-This is an illustrative compatibility-evaluation policy, not a validated production enforcement policy.
-
-When configured, the application sends the `Content-Security-Policy-Report-Only` header.
-
-Report-only mode does not block resources. Server-side violation collection requires a separately configured reporting mechanism.
-
-No enforced CSP header is introduced by this implementation.
-
-Future CSP work should include frontend resource inventory, externalization or nonce-based handling of eligible inline scripts, browser compatibility testing, and controlled enforcement.
+Legacy `SECURITY_CSP_REPORT_ONLY` remains independent, defaults to unset, and accepts printable ASCII up to 4096 bytes. Invalid settings are rejected by production preflight using fixed labels and omitted at runtime. Keep enforcement disabled while validating deployment origins, assets and HTTPS. See the [controlled CSP guide](content-security-policy.md) for activation and rollback.
 
 ## Response Compatibility
 

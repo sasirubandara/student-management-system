@@ -2,15 +2,21 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\CspPolicyConfiguration;
 use App\Services\HstsPolicyConfiguration;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SecurityHeaders
 {
-    public function __construct(private readonly HstsPolicyConfiguration $hsts) {}
+    public function __construct(
+        private readonly HstsPolicyConfiguration $hsts,
+        private readonly CspPolicyConfiguration $csp,
+    ) {}
 
     /**
      * Apply the application's HTTP security header baseline.
@@ -59,7 +65,7 @@ class SecurityHeaders
 
         $this->applyHsts($request, $response);
 
-        $this->applyReportOnlyCsp($response);
+        $this->applyCsp($response);
 
         $this->applySensitiveResponseCachePolicy(
             $request,
@@ -92,21 +98,30 @@ class SecurityHeaders
     }
 
     /**
-     * Apply an optional report-only Content Security Policy.
+     * Retain report-only compatibility and enforce only on browser HTML.
      */
-    private function applyReportOnlyCsp(
-        Response $response
-    ): void {
-        $policy = config('security.headers.csp.report_only');
+    private function applyCsp(Response $response): void
+    {
+        $reportOnly = $this->csp->reportOnlyHeader();
 
-        if (! is_string($policy) || trim($policy) === '') {
+        if ($reportOnly !== null) {
+            $response->headers->set('Content-Security-Policy-Report-Only', $reportOnly);
+        }
+
+        $policy = $this->csp->enforcedHeader();
+        $mediaType = strtolower(trim(explode(';', $response->headers->get('Content-Type') ?? '')[0]));
+
+        if ($policy === null
+            || $mediaType !== 'text/html'
+            || $response->isRedirection()
+            || $response->isEmpty()
+            || $response instanceof StreamedResponse
+            || $response instanceof BinaryFileResponse
+            || $response->headers->has('Content-Disposition')) {
             return;
         }
 
-        $response->headers->set(
-            'Content-Security-Policy-Report-Only',
-            trim($policy)
-        );
+        $response->headers->set('Content-Security-Policy', $policy);
     }
 
     /**

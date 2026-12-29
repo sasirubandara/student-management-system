@@ -47,7 +47,7 @@
             <form
                 action="{{ route('students.destroy', $student) }}"
                 method="POST"
-                onsubmit="return confirm('Are you sure you want to archive this student?');"
+                data-confirm="Are you sure you want to archive this student?"
             >
                 @csrf
                 @method('DELETE')
