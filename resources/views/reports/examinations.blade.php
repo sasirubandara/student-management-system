@@ -11,7 +11,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="reports-page">
+    <main class="reports-page" id="main-content" tabindex="-1">
 
         <header class="report-header">
             <div>
@@ -206,22 +206,22 @@
 
             <h2>Examination Records</h2>
 
-            <div class="report-table-wrapper">
+            <div class="report-table-wrapper" role="region" aria-label="Examination report records" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Examination</th>
-                            <th>Type</th>
-                            <th>Date</th>
-                            <th>Class</th>
-                            <th>Subject</th>
-                            <th>Teacher</th>
-                            <th>Maximum Marks</th>
-                            <th>Pass Marks</th>
-                            <th>Results</th>
-                            <th>Details</th>
+                            <th scope="col">Examination</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Date</th>
+                            <th scope="col">Class</th>
+                            <th scope="col">Subject</th>
+                            <th scope="col">Teacher</th>
+                            <th scope="col">Maximum Marks</th>
+                            <th scope="col">Pass Marks</th>
+                            <th scope="col">Results</th>
+                            <th scope="col">Details</th>
                         </tr>
                     </thead>
 

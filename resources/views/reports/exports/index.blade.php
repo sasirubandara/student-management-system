@@ -11,7 +11,7 @@
 <body>
     <x-authenticated-navigation />
 
-    <main class="reports-page">
+    <main class="reports-page" id="main-content" tabindex="-1">
         <header class="report-header">
             <div>
                 <h1>Academic Report Export Center</h1>
@@ -42,13 +42,13 @@
             <h2>Your Export Requests</h2>
 
             <p class="export-center-refresh-note" id="export-refresh-message">
-                Active exports update automatically while this page is open.
+                <span data-export-refresh-status role="status" aria-live="polite">Active exports update automatically while this page is open.</span>
                 <a href="{{ request()->fullUrl() }}">
                     Refresh now
                 </a>
             </p>
 
-            <div class="report-table-wrapper">
+            <div class="report-table-wrapper" role="region" aria-label="Export requests" tabindex="0">
                 <table class="students-table">
                     <thead>
                         <tr>
@@ -137,7 +137,7 @@
                                 </td>
 
                                 <td>
-                                    <div class="export-center-status">
+                                    <div class="export-center-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1">
                                         <strong data-export-status-label>{{ $statusLabel }}</strong>
 
                                         <span

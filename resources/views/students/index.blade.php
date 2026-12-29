@@ -10,7 +10,7 @@
 </head>
 <body>
     <x-authenticated-navigation />
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
         <header class="students-page__header">
     <div>
         <h1>Student Management</h1>
@@ -50,7 +50,7 @@
         </header>
 
         @if (session('success'))
-    <div class="student-edit-form__success">
+    <div class="student-edit-form__success" role="status">
         {{ session('success') }}
     </div>
         @endif
@@ -200,19 +200,19 @@
 
         @else
 
-            <div class="students-page__table-wrapper">
+            <div class="students-page__table-wrapper" role="region" aria-label="Student records" tabindex="0">
 
                 <table class="students-table">
 
                     <thead>
                         <tr>
-                            <th>Student Number</th>
-                            <th>Full Name</th>
-                            <th>Email</th>
-                            <th>Phone</th>
-                            <th>Enrollment Date</th>
-                            <th>Status</th>
-                            <th>Actions</th>
+                            <th scope="col">Student Number</th>
+                            <th scope="col">Full Name</th>
+                            <th scope="col">Email</th>
+                            <th scope="col">Phone</th>
+                            <th scope="col">Enrollment Date</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Actions</th>
                         </tr>
                     </thead>
 

@@ -14,7 +14,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="page-container students-page profile-page">
+    <main class="page-container students-page profile-page" id="main-content" tabindex="-1">
 
         <header class="page-header">
             <div>

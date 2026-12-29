@@ -20,6 +20,14 @@ document.addEventListener('DOMContentLoaded', () => {
         'export-refresh-message'
     );
 
+    const refreshStatus = message?.querySelector('[data-export-refresh-status]');
+
+    function announce(text) {
+        if (refreshStatus && refreshStatus.textContent !== text) {
+            refreshStatus.textContent = text;
+        }
+    }
+
     const pendingStatuses = new Set([
         'pending',
         'processing',
@@ -69,9 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function stopPolling(text) {
         stopped = true;
 
-        if (message && text) {
-            message.firstChild.textContent = text + ' ';
-        }
+        if (text) announce(text);
     }
 
     function updateRow(row, data) {
@@ -95,6 +101,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = expiredCompleted
             ? 'expired'
             : data.status;
+
+        // Do not repeatedly announce or rebuild an unchanged status.
+        if (row.dataset.exportStatus === status) return;
 
         row.dataset.exportStatus = status;
 
@@ -197,6 +206,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     unavailable.textContent = 'Unavailable';
 
+                    if (downloadCell.contains(document.activeElement)) {
+                        row.querySelector('.export-center-status')?.focus();
+                    }
                     downloadCell.replaceChildren(unavailable);
                 }
             }
@@ -306,10 +318,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             nextAllowedPollAt = Date.now() + backoff;
 
-            if (message) {
-                message.firstChild.textContent =
-                    'Unable to refresh export status. Retrying automatically. ';
-            }
+            announce('Unable to refresh export status. Retrying automatically.');
         } finally {
             clearTimeout(timeout);
             requestInFlight = false;

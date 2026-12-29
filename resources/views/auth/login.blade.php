@@ -21,7 +21,7 @@
 
             <!-- Logout or other status messages -->
             @if (session('status'))
-                <div class="auth-message auth-message--success">
+                <div class="auth-message auth-message--success" role="status">
                     {{ session('status') }}
                 </div>
             @endif
@@ -40,6 +40,7 @@
                         type="email"
                         id="email"
                         name="email"
+                        @error('email') aria-invalid="true" aria-describedby="email-error" @enderror
                         value="{{ \App\Support\FormInput::scalar('email') }}"
                         placeholder="Enter your email address"
                         autocomplete="username"
@@ -49,7 +50,7 @@
                     >
 
                     @error('email')
-                        <span class="auth-form__error">
+                        <span class="auth-form__error" id="email-error" role="alert">
                             {{ $message }}
                         </span>
                     @enderror
@@ -65,13 +66,14 @@
                         type="password"
                         id="password"
                         name="password"
+                        @error('password') aria-invalid="true" aria-describedby="password-error" @enderror
                         placeholder="Enter your password"
                         autocomplete="current-password"
                         required
                     >
 
                     @error('password')
-                        <span class="auth-form__error">
+                        <span class="auth-form__error" id="password-error" role="alert">
                             {{ $message }}
                         </span>
                     @enderror

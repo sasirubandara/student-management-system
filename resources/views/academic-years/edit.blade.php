@@ -8,7 +8,7 @@
 </head>
 <body>
     <x-authenticated-navigation />
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
         <header class="students-page__header"><div>
             <h1>Edit Academic Year</h1>
             <p>Update {{ $academicYear->name }} without excluding existing academic terms.</p>

@@ -11,7 +11,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="reports-page">
+    <main class="reports-page" id="main-content" tabindex="-1">
 
         <header class="report-header">
 

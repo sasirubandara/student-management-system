@@ -1,0 +1,71 @@
+name: End-to-End Browser and Accessibility Integration
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Browser journeys (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, sqlite3, pdo_sqlite, zip, pcntl, posix, sodium, gd
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/Integration/Browser/package-lock.json
+      - name: Install application dependencies and build assets
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          npm ci
+          npm run build
+      - name: Install locked browser test dependencies
+        run: |
+          npm ci --prefix tests/Integration/Browser --ignore-scripts
+          npm audit --prefix tests/Integration/Browser
+      - name: Verify browser harness contracts
+        run: |
+          node --test tests/Integration/Browser/contracts.test.mjs
+          node --check tests/Integration/Browser/run.mjs
+      - name: Install selected browser and Linux prerequisites
+        run: tests/Integration/Browser/node_modules/.bin/playwright-core install --with-deps ${{ matrix.browser }}
+      - name: Run isolated browser journeys and accessibility checks
+        env:
+          TEST_BROWSER: ${{ matrix.browser }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-results"
+          node tests/Integration/Browser/run.mjs "$TEST_BROWSER" "$RUNNER_TEMP/browser-results/$TEST_BROWSER.json"
+      - name: Publish aggregate browser results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-results-${{ matrix.browser }}
+          path: ${{ runner.temp }}/browser-results/*.json
+          if-no-files-found: warn
+          retention-days: 14

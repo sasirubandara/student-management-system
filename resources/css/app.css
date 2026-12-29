@@ -37,7 +37,7 @@ body {
 }
 
 .page-header p {
-    color: #687782;
+    color: #4b5563;
     margin: 0;
 }
 
@@ -147,7 +147,7 @@ body {
 }
 
 .students-page__header p {
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .students-page__button {
@@ -232,7 +232,7 @@ body {
 
 .students-page__empty p {
     margin: 12px 0 22px;
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .students-page__pagination {
@@ -303,7 +303,7 @@ body {
 
 .students-search__description {
     margin-top: 8px;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 14px;
 }
 
@@ -389,12 +389,12 @@ body {
 }
 
 .advanced-filters input::placeholder {
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .advanced-filters input:hover,
 .advanced-filters select:hover {
-    border-color: #9ca3af;
+    border-color: #4b5563;
 }
 
 .advanced-filters input:focus-visible,
@@ -438,7 +438,7 @@ body {
 
 .advanced-filters > .students-search__clear:hover {
     background-color: #f9fafb;
-    border-color: #9ca3af;
+    border-color: #4b5563;
     text-decoration: none;
 }
 
@@ -502,7 +502,7 @@ body {
 }
 
 .student-profile__header p {
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .student-profile__section {
@@ -534,7 +534,7 @@ body {
 }
 
 .student-profile__field span {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 13px;
 }
 
@@ -803,7 +803,7 @@ body {
 }
 
 .auth-card__header p {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 14px;
     line-height: 1.6;
 }
@@ -886,7 +886,7 @@ body {
 .auth-card__footer {
     margin-top: 25px;
     text-align: center;
-    color: #9ca3af;
+    color: #4b5563;
     font-size: 12px;
 }
 
@@ -957,7 +957,7 @@ body {
 }
 
 .app-navigation__username {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 13px;
 }
 
@@ -1041,7 +1041,7 @@ body {
 }
 
 .dashboard-card__description {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.875rem;
     margin: 0;
 }
@@ -1078,7 +1078,7 @@ body {
 }
 
 .dashboard-section__header p {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.875rem;
     margin: 0.4rem 0 0;
 }
@@ -1145,7 +1145,7 @@ body {
 .dashboard-analytics__heading p,
 .dashboard-analytics__description {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.875rem;
     line-height: 1.6;
 }
@@ -1317,7 +1317,7 @@ body {
     padding: 1rem;
     border-radius: 8px;
     background: #f9fafb;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.875rem;
     text-align: center;
 }
@@ -1375,7 +1375,7 @@ body {
 }
 
 .report-header p {
-    color: #64748b;
+    color: #475569;
 }
 
 .report-actions {
@@ -1457,7 +1457,7 @@ body {
 
 .report-student-details span,
 .report-stat-card span {
-    color: #64748b;
+    color: #475569;
     font-size: 0.9rem;
 }
 
@@ -1495,7 +1495,7 @@ body {
 }
 
 .report-empty p {
-    color: #64748b;
+    color: #475569;
 }
 
 .report-pagination {
@@ -1577,7 +1577,7 @@ body {
 }
 
 .report-option p {
-    color: #64748b;
+    color: #475569;
     line-height: 1.6;
 }
 
@@ -1621,7 +1621,7 @@ body {
 .report-description {
     margin-top: -10px;
     margin-bottom: 20px;
-    color: #64748b;
+    color: #475569;
 }
 
 @media (max-width: 600px) {
@@ -1737,7 +1737,7 @@ body {
 
 .notifications-page__header p {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.95rem;
 }
 
@@ -1791,7 +1791,7 @@ body {
 }
 
 .notifications-page__summary-label {
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.85rem;
 }
 
@@ -1867,7 +1867,7 @@ body {
 .notification-card__event {
     display: inline-block;
     margin-top: 5px;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.75rem;
     text-transform: capitalize;
 }
@@ -1887,7 +1887,7 @@ body {
 
 .notification-card__status--read {
     background: #f3f4f6;
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .notification-card__message {
@@ -1902,7 +1902,7 @@ body {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    color: #9ca3af;
+    color: #4b5563;
     font-size: 0.78rem;
 }
 
@@ -1929,7 +1929,7 @@ body {
     padding: 8px 4px;
     border: none;
     background: transparent;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
@@ -1963,7 +1963,7 @@ body {
 .notifications-page__empty p {
     max-width: 430px;
     margin: 0 auto;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.9rem;
     line-height: 1.6;
 }
@@ -2076,7 +2076,7 @@ body {
 
 .settings-page__header p {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.95rem;
     line-height: 1.6;
 }
@@ -2157,7 +2157,7 @@ body {
 
 .settings-section__header p {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.875rem;
     line-height: 1.5;
 }
@@ -2215,13 +2215,13 @@ body {
 
 .settings-form__field input::placeholder,
 .settings-form__field textarea::placeholder {
-    color: #6b7280;
+    color: #4b5563;
 }
 
 .settings-form__field input:hover,
 .settings-form__field select:hover,
 .settings-form__field textarea:hover {
-    border-color: #9ca3af;
+    border-color: #4b5563;
 }
 
 .settings-form__field input:focus,
@@ -2238,7 +2238,7 @@ body {
 
 .settings-form__help {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.8rem;
     line-height: 1.5;
 }
@@ -2262,7 +2262,7 @@ body {
 
 .settings-form__actions > p {
     margin: 0;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.85rem;
 }
 
@@ -2378,7 +2378,7 @@ body {
 .notification-card__formatted-time {
     display: block;
     margin-top: 4px;
-    color: #6b7280;
+    color: #4b5563;
     font-size: 0.75rem;
 }
 
@@ -2600,7 +2600,7 @@ body {
 }
 
 .export-center-status__description {
-    color: #64748b;
+    color: #475569;
     font-size: 0.875rem;
     line-height: 1.5;
 }
@@ -2621,7 +2621,7 @@ body {
 
 .export-center-empty p {
     margin: 0;
-    color: #64748b;
+    color: #475569;
     line-height: 1.5;
 }
 
@@ -2639,5 +2639,108 @@ body {
 
     .export-center-empty {
         padding: 1rem 0;
+    }
+}
+
+/* Keyboard navigation and accessible interaction feedback */
+.app-skip-link {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 100;
+    padding: 12px 18px;
+    color: #ffffff;
+    background: #1d4ed8;
+    font-weight: 700;
+    transform: translateY(-120%);
+}
+
+.app-skip-link:focus {
+    transform: translateY(0);
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid #1d4ed8;
+    outline-offset: 3px;
+}
+
+.form-group input:focus-visible,
+[aria-invalid="true"]:focus-visible {
+    outline: 3px solid #1d4ed8;
+    outline-offset: 2px;
+}
+
+[aria-invalid="true"] {
+    border-color: #b91c1c !important;
+}
+
+.app-navigation__links,
+.app-navigation__account {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.app-navigation__links a[aria-current="page"] {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
+.app-navigation__brand,
+.app-navigation__username {
+    overflow-wrap: anywhere;
+}
+
+.students-page__table-wrapper:focus-visible,
+.report-table-wrapper:focus-visible {
+    outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+    .app-navigation {
+        gap: 12px;
+    }
+
+    .app-navigation__links {
+        gap: 12px 16px;
+    }
+
+    .page-container {
+        padding: 20px;
+    }
+
+    .report-panel,
+    .report-section {
+        padding: 16px;
+        min-width: 0;
+    }
+
+    .report-search-form > div {
+        min-width: 0;
+        flex-basis: 100%;
+    }
+}
+
+
+/* Dashboard tables must scroll locally rather than widen the document. */
+.table-responsive {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.dashboard-section,
+.dashboard-card,
+.dashboard-summary-card {
+    min-width: 0;
+}
+
+.dashboard-summary-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+
+@media (max-width: 640px) {
+    .dashboard-stats {
+        grid-template-columns: minmax(0, 1fr);
     }
 }

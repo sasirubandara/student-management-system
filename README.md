@@ -1542,6 +1542,7 @@ See the following documentation for additional details:
 - [Academic Report Export Performance and Reliability](docs/report-export-performance.md)
 - [Application Performance and Scalability](docs/application-performance.md)
 - [Load Testing, Capacity Planning and Stress Testing](docs/load-testing.md)
+- [End-to-End Browser Testing, Accessibility and User Experience Assurance](docs/browser-testing-accessibility.md)
 - [Application Monitoring and Operational Reliability](docs/operational-monitoring.md)
 - [Production Deployment Automation and Infrastructure Management](docs/deployment-automation.md)
 - [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md)
@@ -1574,6 +1575,12 @@ git pull --ff-only origin main
 git switch -c feature/your-feature-name
 ```
 
+### End-to-End Browser Testing, Accessibility and User Experience Assurance (Issue #97)
+
+The isolated Playwright suite exercises real Chromium, Firefox and WebKit browser journeys for authentication, student record lifecycle, notifications and queued report exports. It verifies responsive layouts, keyboard interaction, accessible validation feedback, selected automated WCAG rule checks and private-download boundaries. The dedicated CI workflow publishes aggregate-only results; automated checks are not a complete accessibility conformance assessment.
+
+See the [Browser Testing and Accessibility Guide](docs/browser-testing-accessibility.md) for local setup, workflow coverage, isolation, results and manual review requirements.
+
 ## Project Roadmap
 
 Academic Year and Term Management, Academic Class and Calendar Integration, Student Promotion and Academic Progression, Academic Timetable and Scheduling Management, Examination Timetable and Scheduling Integration, and the REST API foundation are implemented features. The REST API foundation was merged through PR #56 (Issue #55). See [academic-calendar documentation](docs/academic-calendar.md) and [REST API documentation](docs/rest-api.md).
@@ -1581,7 +1588,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 ### Further Quality Improvements
 
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
-- Extend Export Center browser interaction testing and deployment verification.
+- Cross-browser integration now exercises authentication, student workflows, Export Center, notifications and authorization with automated accessibility and responsive checks. Continue manual accessibility audits and deployment-specific device/assistive-technology verification.
 - Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
 - Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).

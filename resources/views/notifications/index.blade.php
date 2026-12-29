@@ -12,7 +12,7 @@
 
     <x-authenticated-navigation />
 
-    <main class="notifications-page">
+    <main class="notifications-page" id="main-content" tabindex="-1">
 
         <header class="notifications-page__header">
             <div>

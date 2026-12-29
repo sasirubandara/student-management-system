@@ -8,7 +8,7 @@
 </head>
 <body>
     <x-authenticated-navigation />
-    <main class="students-page">
+    <main class="students-page" id="main-content" tabindex="-1">
         <header class="students-page__header"><div>
             <h1>Create Academic Year</h1>
             <p>Define an academic year, including years spanning two calendar years.</p>
