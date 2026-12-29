@@ -1,0 +1,26 @@
+[Unit]
+Description=Student Management System queue worker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sms
+Group=sms-web
+WorkingDirectory=/srv/student-management/current
+Environment=LARAVEL_STORAGE_PATH=/srv/student-management/shared/storage
+Environment=HOME=/srv/student-management/shared/storage
+ExecStart=/usr/bin/php artisan queue:work database --queue=%i --timeout=60 --tries=1 --no-interaction
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=75
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/student-management/shared/storage /srv/student-management/current/storage/framework/views
+
+[Install]
+WantedBy=multi-user.target

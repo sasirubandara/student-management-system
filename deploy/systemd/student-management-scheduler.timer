@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Student Management System scheduler every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=false
+Unit=student-management-scheduler.service
+
+[Install]
+WantedBy=timers.target

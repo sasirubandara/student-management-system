@@ -1,0 +1,108 @@
+name: Release Automation
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-automation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Build and rehearse production release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, sqlite3, pdo_sqlite, pdo_mysql, pcntl, posix, sodium
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Verify release lifecycle guardrails
+        run: |
+          bash -n scripts/deploy/build-release.sh
+          python3 tests/Integration/Deployment/test_release.py
+
+      - name: Build checksummed production release
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/release-artifacts"
+          bash scripts/deploy/build-release.sh "$RUNNER_TEMP/release-artifacts"
+
+      - name: Rehearse staging, preparation and activation with synthetic configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$(mktemp -d "$RUNNER_TEMP/deployment-rehearsal.XXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          chmod 2750 "$root"
+          mkdir -m 2750 "$root/releases"
+          mkdir -m 700 "$root/shared"
+          mkdir -p "$root/shared/storage/"{app/private,app/public,logs,framework/cache,framework/sessions,framework/views}
+          cp .env.production.example "$root/shared/.env"
+          chmod 600 "$root/shared/.env"
+          python3 - "$root/shared/.env" <<'PY'
+          import base64
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          data = path.read_text()
+          for source, target in {
+              'APP_KEY=\n': 'APP_KEY=base64:' + base64.b64encode(b'x' * 32).decode() + '\n',
+              'APP_URL=\n': 'APP_URL=https://student-management.example.test\n',
+              'DB_USERNAME=\n': 'DB_USERNAME=sms_ci\n',
+              'DB_PASSWORD=\n': 'DB_PASSWORD=synthetic-ci-password\n',
+              'CACHE_PREFIX=\n': 'CACHE_PREFIX=sms-release-ci:\n',
+          }.items():
+              data = data.replace(source, target)
+          path.write_text(data)
+          PY
+
+          commit="$(git rev-parse HEAD)"
+          artifact="$RUNNER_TEMP/release-artifacts/student-management-$commit.tar.gz"
+          read -r digest filename < "$artifact.sha256"
+          test "$filename" = "$(basename "$artifact")"
+          python3 scripts/deploy/release.py stage "$root" "$commit" "$artifact" "$digest"
+          python3 scripts/deploy/release.py prepare "$root" "$commit"
+          python3 scripts/deploy/release.py activate "$root" "$commit" --confirm "$commit" --schema-compatible
+          test "$(readlink "$root/current")" = "releases/$commit"
+          test ! -e "$root/current/node_modules"
+          test ! -e "$root/current/tests"
+          test ! -e "$root/current/public/hot"
+          test ! -e "$root/current/vendor/pestphp"
+          LARAVEL_STORAGE_PATH="$root/shared/storage" php -r '
+              $release = $argv[1];
+              $storage = $argv[2];
+              $config = require $release."/bootstrap/cache/config.php";
+              exit(($config["filesystems"]["disks"]["local"]["root"] ?? null) === $storage."/app/private"
+                  && ($config["view"]["compiled"] ?? null) === realpath($release)."/storage/framework/views" ? 0 : 1);
+          ' "$root/current" "$root/shared/storage"
+
+      - name: Publish verified release artifact for main
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: student-management-release-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/release-artifacts/*.tar.gz
+            ${{ runner.temp }}/release-artifacts/*.sha256
+          if-no-files-found: error
+          retention-days: 14

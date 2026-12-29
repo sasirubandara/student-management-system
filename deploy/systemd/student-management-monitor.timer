@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll Student Management System health independently of scheduler
+
+[Timer]
+OnCalendar=*-*-* *:*:20
+AccuracySec=1s
+Persistent=false
+Unit=student-management-monitor.service
+
+[Install]
+WantedBy=timers.target
