@@ -21,6 +21,7 @@ MAX_BYTES = 1024 * 1024 * 1024
 MAX_ENTRIES = 100_000
 CHUNK = 1024 * 1024
 ROOTS = {
+    "VERSION", "CHANGELOG.md",
     "app", "artisan", "bootstrap", "composer.json", "composer.lock",
     "config", "database", "package.json", "package-lock.json", "public",
     "resources", "routes", "scripts", "vendor", ".release-id",

@@ -1,11 +1,12 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "sasirubandara/student-management-system",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
+    "description": "Full-stack academic management platform built with Laravel and MySQL.",
     "keywords": [
-        "laravel",
-        "framework"
+        "student-management",
+        "academic-management",
+        "laravel"
     ],
     "license": "MIT",
     "require": {
