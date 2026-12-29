@@ -22,8 +22,8 @@ The JSON output contains fixed check identifiers and states only. The cache snap
 | --- | --- |
 | Database | Executes a minimal SELECT 1 after production configuration validation. |
 | Cache | Uses a random isolated cache key with a 60-second TTL, checks round-trip equality, then removes the key. No application keys are cleared. |
-| Private storage | Checks fixed private-root directory metadata, readability and writability; does not write student files or verify every nested directory. |
-| Disk capacity | Compares free space on the application storage filesystem to the configured minimum. |
+| Private storage | Validates the production private storage profile without scanning public trees, checks fixed private-root directory metadata, readability and writability; does not write student files or verify every nested directory. |
+| Disk capacity | Compares free space on the private storage filesystem to the configured minimum. |
 | Database queues | Checks only the supported default and report-exports queues for ready-job backlog, oldest ready-job wait, and expired reservations; delayed jobs are excluded. The backlog reads at most the configured threshold of IDs and never payloads. |
 | Failed jobs | Checks for presence of failed-job records without reading exception text or payloads. |
 | Worker heartbeat | The database worker loop records a shared-cache timestamp for its approved queue at most every 30 seconds per process. Missing or stale markers signal degradation. |

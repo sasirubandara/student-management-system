@@ -3,6 +3,7 @@
 namespace App\Services\Operations;
 
 use App\Services\ProductionDatabaseConfiguration;
+use App\Services\ProductionPrivateStorageConfiguration;
 use App\Services\ProductionQueueConfiguration;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -27,13 +28,17 @@ class OperationalMonitor
 
         $cache = $this->probe(fn (): bool => $this->cacheProbe());
         $storage = $this->probe(function (): bool {
+            if (config('app.env') === 'production' && app(ProductionPrivateStorageConfiguration::class)->violations(false) !== []) {
+                return false;
+            }
+
             $path = storage_path('app/private');
 
             return is_dir($path) && ! is_link($path) && is_readable($path) && is_writable($path);
         });
 
         $capacity = $this->measure(function (): string {
-            $free = @disk_free_space(storage_path());
+            $free = @disk_free_space(storage_path('app/private'));
             $minimum = $this->signals->threshold('minimum_disk_mb', 512, 1, 1048576);
 
             return $free === false ? 'unavailable' : ($free >= $minimum * 1048576 ? 'healthy' : 'degraded');

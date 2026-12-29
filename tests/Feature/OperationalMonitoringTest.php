@@ -190,11 +190,16 @@ it('checks queue backlog age stale reservations and failed jobs without exposing
 });
 
 it('isolates probe exceptions without printing database or cache secrets', function (): void {
-    DB::shouldReceive('select')->with('SELECT 1')->andThrow(new RuntimeException('private-dsn'));
-    Cache::shouldReceive('add')->andThrow(new RuntimeException('private-cache'));
-    Cache::shouldReceive('get')->andThrow(new RuntimeException('private-cache'));
+    $database = config('database.default');
+    $cache = config('cache.default');
 
-    $checks = app(OperationalMonitor::class)->checks();
+    config(['database.default' => 'private-dsn', 'cache.default' => 'private-cache']);
+
+    try {
+        $checks = app(OperationalMonitor::class)->checks();
+    } finally {
+        config(['database.default' => $database, 'cache.default' => $cache]);
+    }
 
     expect($checks['database'])->toBe('unavailable')
         ->and($checks['cache'])->toBe('unavailable')
