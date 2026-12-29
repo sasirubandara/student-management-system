@@ -1589,7 +1589,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 
 - Complete target-environment deployment benchmarking, including queue-worker resource limits, Chromium process-level memory, workload capacity, and process supervision.
 - Cross-browser integration now exercises authentication, student workflows, Export Center, notifications and authorization with automated accessibility and responsive checks. Continue manual accessibility audits and deployment-specific device/assistive-technology verification.
-- Extend automated MySQL concurrency regression coverage to additional scheduling conflicts, related-record operations, explicit transaction-order scenarios, and database-level lock-wait observations.
+- Advanced database integrity: enrollment uniqueness and activation are rechecked under student locks; promotions lock both related classes and the destination year. The MySQL integration suite covers eight additional ordered enrollment, promotion, rollback and related-record races with observed lock waits. See [MySQL Scheduling Integration](docs/mysql-scheduling-integration.md). Further deployment-specific contention and scheduling scenarios remain ongoing verification.
 - Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
