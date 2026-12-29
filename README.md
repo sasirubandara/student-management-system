@@ -11,6 +11,36 @@ This portfolio project runs locally with synthetic data. There is no hosted demo
 
 [Features](#features) · [Technology stack](#technology-stack) · [Documentation](#documentation)
 
+## Application preview
+
+![Dashboard showing attendance and exam pass rates, average marks and enrollment distribution](docs/screenshots/overview.png)
+
+*Captured in Chromium with fictional records. The dashboard summarizes 90 enrollments, attendance entries and graded results.*
+
+<details>
+<summary>Student directory and mobile registration</summary>
+
+**Find a student** by name, number or email, then narrow the list by status or enrollment date.
+
+![Student directory with search filters, CSV controls and sample records](docs/screenshots/directory.png)
+
+**Register a student on mobile** using the single-column form.
+
+<img src="docs/screenshots/mobile.png" width="320" alt="Student registration form on a phone with identity, contact and enrollment fields">
+
+</details>
+
+<details>
+<summary>Attendance reports and exports</summary>
+
+Filter by class, subject or date range. The six demo sessions include 84 present and six absent entries, giving the 93.33% attendance rate shown above.
+
+![Attendance summary with class and date filters, PDF and Excel downloads and background export options](docs/screenshots/reports.png)
+
+[How background exports work](docs/report-export-center.md)
+
+</details>
+
 ## Features
 
 | Module | Capabilities |
