@@ -8,7 +8,8 @@ $nonce = getenv('BROWSER_FIXTURE_NONCE');
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 
 if (PHP_SAPI !== 'cli-server' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1'
-    || ! is_string($nonce) || ! hash_equals($nonce, $_SERVER['HTTP_X_BROWSER_FIXTURE'] ?? '')) {
+    || ! is_string($nonce) || (! hash_equals($nonce, $_SERVER['HTTP_X_BROWSER_FIXTURE'] ?? '')
+        && ! hash_equals($nonce, $_COOKIE['sms_browser_boundary'] ?? ''))) {
     http_response_code(404);
 
     return;

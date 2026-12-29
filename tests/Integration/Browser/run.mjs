@@ -73,8 +73,14 @@ async function context() {
         acceptDownloads: true, serviceWorkers: 'block',
         extraHTTPHeaders: { 'X-Browser-Fixture': nonce },
     });
+    // Download navigations can use a separate browser network path; the
+    // fixture cookie supplies the same random boundary without depending on
+    // browser-specific extra-header handling.
+    await ctx.addCookies([{ name: 'sms_browser_boundary', value: nonce, url: origin, httpOnly: true, sameSite: 'Strict' }]);
     await ctx.route('**/*', route => {
-        if (sameOrigin(route.request().url(), origin)) return route.continue();
+        if (sameOrigin(route.request().url(), origin)) {
+            return route.continue({ headers: { ...route.request().headers(), 'x-browser-fixture': nonce } });
+        }
         report.blocked_external_requests++;
         return route.abort();
     });
@@ -297,7 +303,25 @@ try {
         await link.waitFor();
         assert.equal(await row.locator('.export-center-status').getAttribute('role'), 'status');
         assert.equal(new URL(await link.getAttribute('href')).pathname, exportPath + '/download');
-        const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+        // Validate the exact private attachment response from the authenticated
+        // browser before checking the native download event.
+        const response = await page.evaluate(async href => {
+            const reply = await fetch(href, { credentials: 'same-origin', redirect: 'error', cache: 'no-store' });
+            const length = Number(reply.headers.get('content-length'));
+            const safeLength = Number.isFinite(length) && length > 1000 && length <= 2 * 1024 * 1024;
+            const bytes = reply.ok && safeLength ? new Uint8Array(await reply.arrayBuffer()) : new Uint8Array();
+            return {
+                status: reply.status,
+                attachment: (reply.headers.get('content-disposition') || '').includes('academic-attendance-report.xlsx'),
+                mime: (reply.headers.get('content-type') || '').startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+                confidential: (reply.headers.get('cache-control') || '').includes('no-store'),
+                marker: reply.headers.has('x-browser-fixture'),
+                zip: bytes.length === length && bytes[0] === 80 && bytes[1] === 75 && bytes[2] === 3 && bytes[3] === 4,
+            };
+        }, await link.getAttribute('href'));
+        console.log('PRIVATE DOWNLOAD: ' + JSON.stringify(response));
+        assert.deepEqual(response, { status: 200, attachment: true, mime: true, confidential: true, marker: true, zip: true });
+        const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), link.click()]);
         assert.equal(download.suggestedFilename(), 'academic-attendance-report.xlsx');
         const bytes = await readFile(await download.path());
         assert.ok(bytes.length > 1000);
