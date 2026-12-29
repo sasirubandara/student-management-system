@@ -1,13 +1,15 @@
-# Student Management System
+# Student Management System (Laravel and MySQL)
 
 [![Laravel CI](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sasirubandara/student-management-system/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/sasirubandara/student-management-system?label=release)](https://github.com/sasirubandara/student-management-system/releases/latest)
 
-A full-stack academic management platform built with Laravel and MySQL, designed to manage student records and academic operations in one secure, maintainable application. Developed as a software engineering portfolio project with an emphasis on business-rule integrity, role-based authorization, automated testing and operational readiness.
+Manage enrollment, timetables, attendance and exam results in one web application. Staff can check for scheduling conflicts and export PDF or Excel reports. Role-based permissions control access to academic records.
 
-**v1.0.0 is the initial stable release.** The planned development scope is complete. The project can be installed and demonstrated locally; live hosting is outside the current portfolio scope.
+**[Stable release v1.0.0](#stable-release)** · [Run locally](#installation-and-setup) · [Explore the REST API](docs/rest-api.md) · [Review the test results](#engineering-verification)
 
-[Features](#features) · [Technology stack](#technology-stack) · [Installation and setup](#installation-and-setup) · [Engineering verification](#engineering-verification) · [Documentation](#documentation) · [Stable release](#stable-release)
+This portfolio project runs locally with synthetic data. There is no hosted demo.
+
+[Features](#features) · [Technology stack](#technology-stack) · [Documentation](#documentation)
 
 ## Features
 
