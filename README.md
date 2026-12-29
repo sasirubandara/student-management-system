@@ -1535,6 +1535,7 @@ See the following documentation for additional details:
 
 - [Academic Report Export Performance and Reliability](docs/report-export-performance.md)
 - [Application Performance and Scalability](docs/application-performance.md)
+- [Application Monitoring and Operational Reliability](docs/operational-monitoring.md)
 - [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md)
 
 ## Development Workflow
@@ -1577,7 +1578,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Continue security logging and privacy improvements, automated dependency auditing, regression verification and target-environment production validation.
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
-- Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity.
+- Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity. Opt-in operational health monitoring, queue and scheduler freshness, protected health snapshots and confidential performance diagnostics are implemented; see [Application Monitoring and Operational Reliability](docs/operational-monitoring.md).
 - Application performance optimization and scalability: dashboard aggregate consolidation, report pagination efficiency, indexed academic date ranges, and API field projection are implemented. See [Application Performance and Scalability](docs/application-performance.md) for query budgets and deployment considerations.
 
 ## Project Structure

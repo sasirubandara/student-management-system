@@ -13,6 +13,7 @@ use App\Http\Controllers\ExaminationController;
 use App\Http\Controllers\ExaminationResultController;
 use App\Http\Controllers\ExaminationTimetableController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OperationalHealthController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReportExportCenterController;
@@ -65,6 +66,10 @@ Route::middleware([
     // Application dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->name('dashboard');
+
+    Route::get('/operations/health', OperationalHealthController::class)
+        ->middleware('throttle:12,1')
+        ->name('operations.health');
 
     // Personal account profile
     Route::get('/profile', [ProfileController::class, 'edit'])
