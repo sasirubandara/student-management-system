@@ -75,12 +75,10 @@ it('uses a single pagination total for each academic report', function (string $
 
     $response->assertOk()->assertViewHas($total, 0);
 
-    $counts = $queries->filter(fn (string $sql): bool => (bool) preg_match(
-        '/^select\s+count\s*\(\*\)\s+as\s+["`]?aggregate["`]?\s+from\s+["`]?'.preg_quote($table, '/').'\b/i',
-        $sql
-    ));
+    $counts = $queries->filter(fn (string $sql): bool => (bool) preg_match('/^\s*select\s+count\s*\(/i', $sql)
+        && (bool) preg_match('/\bfrom\s+["`]?'.preg_quote($table, '/').'\b/i', $sql));
 
-    expect($counts)->toHaveCount(1);
+    $this->assertCount(1, $counts, $queries->implode("\n"));
 })->with([
     'attendance' => ['reports.attendance', 'attendance_sessions', 'totalSessions'],
     'examinations' => ['reports.examinations', 'examinations', 'totalExaminations'],
