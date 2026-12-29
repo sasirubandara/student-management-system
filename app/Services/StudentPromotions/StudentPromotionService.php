@@ -104,7 +104,20 @@ class StudentPromotionService
                 ]);
             }
 
-            $sourceClass = $source->academicClass;
+            // Acquire both class rows in primary-key order. Locking reads see
+            // the current committed state even in a repeatable-read transaction.
+            $classIds = array_unique([$source->academic_class_id, $destinationClass->id]);
+            sort($classIds, SORT_NUMERIC);
+            $classes = [];
+
+            foreach ($classIds as $classId) {
+                $classes[$classId] = AcademicClass::withTrashed()
+                    ->whereKey($classId)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
+            $sourceClass = $classes[$source->academic_class_id];
 
             if (
                 ! $sourceClass
@@ -116,10 +129,7 @@ class StudentPromotionService
                 ]);
             }
 
-            $destination = AcademicClass::withTrashed()
-                ->whereKey($destinationClass->id)
-                ->lockForUpdate()
-                ->first();
+            $destination = $classes[$destinationClass->id];
 
             if (
                 ! $destination
@@ -139,6 +149,7 @@ class StudentPromotionService
 
             $academicYear = AcademicYear::query()
                 ->where('year', $destination->academic_year)
+                ->lockForUpdate()
                 ->first();
 
             if (! $academicYear) {
@@ -186,7 +197,8 @@ class StudentPromotionService
             $destinationAlreadyExists = StudentEnrollment::query()
                 ->where('student_id', $student->id)
                 ->where('academic_class_id', $destination->id)
-                ->exists();
+                ->lockForUpdate()
+                ->first(['id']) !== null;
 
             if ($destinationAlreadyExists) {
                 throw ValidationException::withMessages([
@@ -213,7 +225,8 @@ class StudentPromotionService
             if (
                 StudentPromotion::query()
                     ->where('source_enrollment_id', $source->id)
-                    ->exists()
+                    ->lockForUpdate()
+                    ->first(['id']) !== null
             ) {
                 throw ValidationException::withMessages([
                     'source_enrollment_id' => 'This enrollment has already been promoted.',

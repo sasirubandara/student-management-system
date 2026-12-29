@@ -224,6 +224,8 @@ class StudentEnrollmentController extends Controller
                 ]);
             }
 
+            $activeEnrollmentGuard->assertClassAvailable($student->id, $academicClass->id);
+
             if ($validated['status'] === StudentEnrollment::STATUS_ACTIVE) {
                 $activeEnrollmentGuard->assertCanActivate(
                     $student->id
@@ -274,7 +276,7 @@ class StudentEnrollmentController extends Controller
             );
 
             return $enrollment;
-        });
+        }, 3);
 
         return to_route('student-enrollments.show', $enrollment)
             ->with('success', 'Student enrollment created successfully.');
@@ -356,8 +358,8 @@ class StudentEnrollmentController extends Controller
                 ->firstOrFail();
 
             // Preserve enrollment dates used by recorded promotions.
-            $hasOutgoingPromotion = $enrollment->outgoingPromotion()->exists();
-            $hasIncomingPromotion = $enrollment->incomingPromotion()->exists();
+            $hasOutgoingPromotion = $enrollment->outgoingPromotion()->lockForUpdate()->first(['id']) !== null;
+            $hasIncomingPromotion = $enrollment->incomingPromotion()->lockForUpdate()->first(['id']) !== null;
 
             if (
                 ($hasOutgoingPromotion || $hasIncomingPromotion)
@@ -390,7 +392,7 @@ class StudentEnrollmentController extends Controller
                     ]);
                 }
 
-                $academicClass = $enrollment->academicClass;
+                $academicClass = $enrollment->academicClass()->lockForUpdate()->first();
 
                 if (
                     ! $academicClass
@@ -428,7 +430,7 @@ class StudentEnrollmentController extends Controller
                 ],
                 actor: $actor
             );
-        });
+        }, 3);
 
         return to_route('student-enrollments.show', $studentEnrollment)
             ->with('success', 'Student enrollment updated successfully.');

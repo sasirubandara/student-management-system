@@ -2,7 +2,7 @@
 
 ## Overview
 
-The MySQL integration suite exercises concurrent scheduling, academic calendar changes and the ordering of API token issuance and password changes. The GitHub Actions workflow retains its original name, **MySQL Scheduling Integration**.
+The MySQL integration suite exercises concurrent scheduling, academic calendar changes the ordering of API token issuance and password changes, and enrollment and promotion integrity. The GitHub Actions workflow retains its original name, **MySQL Scheduling Integration**.
 
 The suite converts previously performed manual concurrency experiments into repeatable automated regression tests executed through GitHub Actions.
 
@@ -53,6 +53,7 @@ tests/
     └── MySQL/
         ├── Fixtures/
         │   └── lock-worker.php
+        ├── academic-integrity-concurrency.php
         ├── api-token-concurrency.php
         ├── examination-concurrency.php
         ├── timetable-concurrency.php
@@ -325,3 +326,22 @@ Future improvements may extend coverage to additional scheduling conflicts, rela
 - [Academic Calendar Documentation](academic-calendar.md)
 
 The integration suite is maintained as part of the project's ongoing reliability and automated quality assurance improvements.
+
+## Academic enrollment and promotion integrity
+
+The academic integrity step runs eight independent-process races in the same disposable MySQL 8.0 CI environment, with `RUN_ACADEMIC_INTEGRITY_RACES=1` and seven required InnoDB tables. Every contender begins a repeatable-read transaction and establishes a snapshot before the winning transaction commits. The holder observes the contender's own connection issuing a blocking locking read for at least one second through the process list; no raw SQL or personal data is emitted. Each process has a bounded lock wait and an overall timeout.
+
+| Scenario | Expected result |
+|---|---|
+| Duplicate completed enrollment, commit | One enrollment and one audit; waiting request receives student validation feedback. |
+| Duplicate completed enrollment, rollback | Parent write and audit roll back; waiting request commits exactly one enrollment and audit. |
+| Competing active enrollments | One active enrollment; waiting request receives status validation feedback even with an older snapshot. |
+| Competing promotions, commit | One completed source, one active destination, one promotion and one audit. |
+| Competing promotions, rollback | Parent promotion and audit roll back; waiting promotion commits the same valid final shape. |
+| Source class deactivation first | Promotion waits for the class and rejects the now-inactive source. |
+| Class deactivation before activation | Enrollment activation waits and rejects the now-inactive class. |
+| Academic year shortening first | Promotion waits for the year and rejects a date outside its updated bounds. |
+
+Enrollment creation serializes on the student row, then locks the class and rechecks the unique student/class pair independently of status. Activation uses locking reads rather than a potentially stale snapshot. Promotion locks the verified administrator, student, source enrollment, both classes in ascending primary-key order, and destination year before validating dates and progression. The existing unique database constraint remains the final protection for student/class duplicates; the application validates the one-active-enrollment rule under the student lock. The new checks do not change the policy permitting later class archival or administrative status changes.
+
+Audit records commit atomically with their corresponding academic mutations. The regression verifies the winning actor and audited record identity, original enrollment preservation and the absence of orphaned or duplicate writes. The tests exercise real controller/service methods, not HTTP middleware or every possible transaction order. Use isolated CI only; never point these fixture scripts at a development or production database.

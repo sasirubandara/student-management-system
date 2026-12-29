@@ -191,3 +191,15 @@ jobs:
 
           timeout --signal=TERM --kill-after=5s 75s \
             bash tests/Integration/MySQL/run-term-examination-coordination.sh
+
+      - name: Verify academic enrollment and promotion concurrency
+        shell: bash
+        env:
+          RUN_ACADEMIC_INTEGRITY_RACES: '1'
+        run: |
+          set -euo pipefail
+          worker=tests/Integration/MySQL/academic-integrity-concurrency.php
+          php -l "$worker"
+          for scenario in duplicate-commit duplicate-rollback active-commit promotion-commit promotion-rollback source-class-first activation-class-first year-first; do
+            timeout --signal=TERM --kill-after=5s 45s php "$worker" "$scenario"
+          done
