@@ -26,14 +26,16 @@ jobs:
       matrix:
         browser: [chromium, firefox, webkit]
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
           extensions: mbstring, sqlite3, pdo_sqlite, zip, pcntl, posix, sodium, gd
           coverage: none
           tools: composer:v2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -63,7 +65,7 @@ jobs:
           node tests/Integration/Browser/run.mjs "$TEST_BROWSER" "$RUNNER_TEMP/browser-results/$TEST_BROWSER.json"
       - name: Publish aggregate browser results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: browser-results-${{ matrix.browser }}
           path: ${{ runner.temp }}/browser-results/*.json

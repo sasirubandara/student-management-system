@@ -105,6 +105,12 @@ class ReleaseLifecycleTest(unittest.TestCase):
             ("public/index.php", tarfile.REGTYPE),
             ("public/hot", tarfile.REGTYPE),
             ("bootstrap/cache/config.php", tarfile.REGTYPE),
+            ("config/.env.production", tarfile.REGTYPE),
+            ("database/database.sqlite-wal", tarfile.REGTYPE),
+            ("public/student-export.xlsx", tarfile.REGTYPE),
+            ("config/auth.json", tarfile.REGTYPE),
+            ("public/private.key", tarfile.REGTYPE),
+            ("public/backup.tar.gz", tarfile.REGTYPE),
         ]:
             with self.subTest(name=name):
                 def extra(archive):

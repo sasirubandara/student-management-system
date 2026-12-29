@@ -72,6 +72,20 @@ def safe_name(name):
             and not (parts[0] == "vendor" and len(parts) > 1 and parts[1] == "bin")
             and not (parts[0] == "scripts" and len(parts) > 1 and parts[1] != "backup"),
             "EXCLUDED_ARCHIVE_PATH")
+    # Also reject private runtime material disguised as source or build output.
+    # Vendor files come from the reviewed Composer lock and have their own
+    # package layout; apply the broader project-source restrictions outside it.
+    if parts[0] != "vendor":
+        lower = tuple(part.lower() for part in parts)
+        require(not any(part == ".env" or part.startswith(".env.") or part in
+                        {"auth.json", ".netrc", ".git-credentials", ".ssh"} for part in lower)
+                and not lower[-1].endswith((".key", ".p12", ".pfx", ".jks", ".keystore",
+                                           ".sqlite", ".sqlite3", ".db", ".sqlite-wal", ".sqlite-shm",
+                                           ".sqlite-journal", ".sqlite3-wal", ".sqlite3-shm",
+                                           ".sqlite3-journal", ".db-wal", ".db-shm", ".db-journal",
+                                           ".sql", ".dump", ".bak", ".log", ".csv", ".xlsx", ".xls",
+                                           ".zip", ".tar", ".tgz", ".gz", ".7z", ".rar")),
+                "EXCLUDED_ARCHIVE_PATH")
     return path
 
 

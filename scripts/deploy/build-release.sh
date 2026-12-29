@@ -12,6 +12,7 @@ repo="$(git rev-parse --show-toplevel)"
 commit="$(git -C "$repo" rev-parse HEAD)"
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
 git -C "$repo" diff --quiet HEAD --
+python3 "$repo/scripts/security/check_tracked_files.py"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
