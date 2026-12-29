@@ -22,7 +22,7 @@ use Illuminate\View\View;
 class ReportController extends Controller
 {
     /**
-- Display the available academic reports.
+ * Display the available academic reports.
      */
     public function index(): View
     {
@@ -30,7 +30,7 @@ class ReportController extends Controller
     }
 
     /**
-- Display attendance reports with class, subject and date filters.
+ * Display attendance reports with class, subject and date filters.
      */
     public function attendance(
         Request $request,
@@ -43,17 +43,17 @@ class ReportController extends Controller
 
         $sessionsQuery = $attendanceReports->sessionsQuery($filters);
 
-        $totalSessions = (clone $sessionsQuery)->count();
-
         $sessions = $sessionsQuery
             ->orderByDesc('attendance_date')
             ->orderByDesc('id')
             ->paginate(15)
             ->withQueryString();
 
+        $totalSessions = $sessions->total();
+
         /*
-- Calculate attendance totals across all matching sessions,
-- not just the currently displayed page.
+ * Calculate attendance totals across all matching sessions,
+ * not just the currently displayed page.
          */
         $attendanceSummary = $attendanceReports
             ->attendanceSummary($filters);
@@ -77,7 +77,7 @@ class ReportController extends Controller
     }
 
     /**
-- Display examination and grade reports with filters.
+ * Display examination and grade reports with filters.
      */
     public function examinations(
         Request $request,
@@ -91,17 +91,17 @@ class ReportController extends Controller
         $examinationsQuery = $examinationReports
             ->examinationsQuery($filters);
 
-        $totalExaminations = (clone $examinationsQuery)->count();
-
         $examinations = $examinationsQuery
             ->orderByDesc('exam_date')
             ->orderByDesc('id')
             ->paginate(15)
             ->withQueryString();
 
+        $totalExaminations = $examinations->total();
+
         /*
-- Calculate grade totals across every matching examination,
-- rather than only the current page.
+ * Calculate grade totals across every matching examination,
+ * rather than only the current page.
          */
         $gradeSummary = $examinationReports
             ->gradeSummary($filters);
@@ -125,7 +125,7 @@ class ReportController extends Controller
     }
 
     /**
-- Display students available for academic reports.
+ * Display students available for academic reports.
      */
     public function students(Request $request): View
     {
@@ -163,7 +163,7 @@ class ReportController extends Controller
     }
 
     /**
-- Display an individual student's academic report.
+ * Display an individual student's academic report.
      */
     public function student(Student $student): View
     {
@@ -174,8 +174,8 @@ class ReportController extends Controller
         }
 
         /*
-- Retrieve all enrollment records, including completed
-- and withdrawn enrollments.
+ * Retrieve all enrollment records, including completed
+ * and withdrawn enrollments.
          */
         $enrollments = $student->enrollments()
             ->with([
@@ -189,7 +189,7 @@ class ReportController extends Controller
         $enrollmentIds = $enrollments->modelKeys();
 
         /*
-- Enrollment statistics.
+ * Enrollment statistics.
          */
         $enrollmentStatusCounts = $enrollments
             ->groupBy('status')
@@ -212,10 +212,10 @@ class ReportController extends Controller
         ];
 
         /*
-- Attendance statistics and records.
+ * Attendance statistics and records.
          */
         $attendanceQuery = StudentAttendance::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $attendanceSummary = (clone $attendanceQuery)
             ->select('status', DB::raw('COUNT(*) as total'))
@@ -237,10 +237,10 @@ class ReportController extends Controller
             ->paginate(10, ['*'], 'attendance_page');
 
         /*
-- Examination result statistics and records.
+ * Examination result statistics and records.
          */
         $examinationResultQuery = ExaminationResult::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $gradeSummary = (clone $examinationResultQuery)
             ->select('grade', DB::raw('COUNT(*) as total'))

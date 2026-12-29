@@ -38,7 +38,7 @@ class StudentAcademicReportService
         ];
 
         $attendanceQuery = StudentAttendance::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $attendanceSummary = (clone $attendanceQuery)
             ->select('status', DB::raw('COUNT(*) as total'))
@@ -57,7 +57,7 @@ class StudentAcademicReportService
             ->get();
 
         $resultsQuery = ExaminationResult::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $gradeSummary = (clone $resultsQuery)
             ->select('grade', DB::raw('COUNT(*) as total'))

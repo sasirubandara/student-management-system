@@ -61,7 +61,7 @@ class AcademicClassApiController extends Controller
                 )
             )
             ->orderBy('id')
-            ->paginate($validated['per_page'] ?? 15)
+            ->paginate($validated['per_page'] ?? 15, ['id', 'name', 'code', 'grade_level', 'academic_year', 'status'])
             ->withQueryString();
 
         return AcademicClassResource::collection($classes);

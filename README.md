@@ -1534,6 +1534,7 @@ Integration workflows complement the normal automated test suite and use synthet
 See the following documentation for additional details:
 
 - [Academic Report Export Performance and Reliability](docs/report-export-performance.md)
+- [Application Performance and Scalability](docs/application-performance.md)
 - [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md)
 
 ## Development Workflow
@@ -1577,7 +1578,7 @@ Academic Year and Term Management, Academic Class and Calendar Integration, Stud
 - Validate the opt-in CSP profile against actual deployment origins and browsers before activation ([CSP guide](docs/content-security-policy.md)).
 - Validate deployment-specific backup and restore readiness, coordinated production capture, off-site storage and recovery objectives; isolated recovery verification was completed in Issue #83.
 - Verify target-environment deployment infrastructure, TLS, process supervision, shared storage and operational capacity.
-- Performance optimization.
+- Application performance optimization and scalability: dashboard aggregate consolidation, report pagination efficiency, indexed academic date ranges, and API field projection are implemented. See [Application Performance and Scalability](docs/application-performance.md) for query budgets and deployment considerations.
 
 ## Project Structure
 

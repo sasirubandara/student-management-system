@@ -11,6 +11,7 @@ use App\Models\StudentAttendance;
 use App\Models\StudentEnrollment;
 use App\Models\Subject;
 use App\Models\Teacher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -27,78 +28,24 @@ class DashboardController extends Controller
          * Student statistics.
          * Soft-deleted students are excluded from ordinary counts.
          */
-        $studentStats = [
-            'total' => Student::count(),
-
-            'active' => Student::where(
-                'status',
-                Student::STATUS_ACTIVE
-            )->count(),
-
-            'inactive' => Student::where(
-                'status',
-                Student::STATUS_INACTIVE
-            )->count(),
-
-            'archived' => $isAdmin
-                ? Student::onlyTrashed()->count()
-                : null,
-        ];
+        $studentStats = $this->directoryStats(Student::query(), Student::STATUS_ACTIVE, Student::STATUS_INACTIVE);
+        $studentStats['archived'] = $isAdmin ? Student::onlyTrashed()->count() : null;
 
         /*
          * Teacher statistics.
          */
-        $teacherStats = [
-            'total' => Teacher::count(),
-
-            'active' => Teacher::where(
-                'status',
-                Teacher::STATUS_ACTIVE
-            )->count(),
-
-            'inactive' => Teacher::where(
-                'status',
-                Teacher::STATUS_INACTIVE
-            )->count(),
-
-            'archived' => $isAdmin
-                ? Teacher::onlyTrashed()->count()
-                : null,
-        ];
+        $teacherStats = $this->directoryStats(Teacher::query(), Teacher::STATUS_ACTIVE, Teacher::STATUS_INACTIVE);
+        $teacherStats['archived'] = $isAdmin ? Teacher::onlyTrashed()->count() : null;
 
         /*
          * Academic class statistics.
          */
-        $classStats = [
-            'total' => AcademicClass::count(),
-
-            'active' => AcademicClass::where(
-                'status',
-                AcademicClass::STATUS_ACTIVE
-            )->count(),
-
-            'inactive' => AcademicClass::where(
-                'status',
-                AcademicClass::STATUS_INACTIVE
-            )->count(),
-        ];
+        $classStats = $this->directoryStats(AcademicClass::query(), AcademicClass::STATUS_ACTIVE, AcademicClass::STATUS_INACTIVE);
 
         /*
          * Subject statistics.
          */
-        $subjectStats = [
-            'total' => Subject::count(),
-
-            'active' => Subject::where(
-                'status',
-                Subject::STATUS_ACTIVE
-            )->count(),
-
-            'inactive' => Subject::where(
-                'status',
-                Subject::STATUS_INACTIVE
-            )->count(),
-        ];
+        $subjectStats = $this->directoryStats(Subject::query(), Subject::STATUS_ACTIVE, Subject::STATUS_INACTIVE);
 
         /*
          * Teaching assignment statistics.
@@ -115,7 +62,7 @@ class DashboardController extends Controller
             ->pluck('total', 'status');
 
         $enrollmentStats = [
-            'total' => StudentEnrollment::count(),
+            'total' => (int) $enrollmentStatusCounts->sum(),
 
             'active' => (int) $enrollmentStatusCounts->get(
                 StudentEnrollment::STATUS_ACTIVE,
@@ -142,14 +89,14 @@ class DashboardController extends Controller
             ->pluck('total', 'status');
 
         $attendanceStart = now()->startOfMonth()->toDateString();
-        $attendanceEnd = now()->endOfMonth()->toDateString();
+        $attendanceEnd = now()->startOfMonth()->addMonth()->toDateString();
 
         $attendanceStats = [
             'total_sessions' => AttendanceSession::count(),
 
             'sessions_this_month' => AttendanceSession::query()
-                ->whereDate('attendance_date', '>=', $attendanceStart)
-                ->whereDate('attendance_date', '<=', $attendanceEnd)
+                ->where('attendance_date', '>=', $attendanceStart)
+                ->where('attendance_date', '<', $attendanceEnd)
                 ->count(),
 
             'present' => (int) $attendanceStatusCounts->get(
@@ -194,7 +141,7 @@ class DashboardController extends Controller
             'total' => Examination::count(),
 
             'upcoming' => Examination::query()
-                ->whereDate('exam_date', '>=', today())
+                ->where('exam_date', '>=', today()->toDateString())
                 ->count(),
 
             'results' => ExaminationResult::count(),
@@ -280,7 +227,7 @@ class DashboardController extends Controller
                 'teachingAssignment.academicClass',
                 'teachingAssignment.subject',
             ])
-            ->whereDate('exam_date', '>=', today())
+            ->where('exam_date', '>=', today()->toDateString())
             ->orderBy('exam_date')
             ->limit(5)
             ->get();
@@ -300,5 +247,22 @@ class DashboardController extends Controller
             'recentAttendanceSessions',
             'upcomingExaminations'
         ));
+    }
+
+    /**
+     * @return array{total: int, active: int, inactive: int}
+     */
+    private function directoryStats(Builder $query, string $active, string $inactive): array
+    {
+        $counts = $query
+            ->select('status', DB::raw('COUNT(*) as total'))
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        return [
+            'total' => (int) $counts->sum(),
+            'active' => (int) $counts->get($active, 0),
+            'inactive' => (int) $counts->get($inactive, 0),
+        ];
     }
 }
