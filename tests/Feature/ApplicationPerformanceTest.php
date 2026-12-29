@@ -76,7 +76,7 @@ it('uses a single pagination total for each academic report', function (string $
     $response->assertOk()->assertViewHas($total, 0);
 
     $counts = $queries->filter(fn (string $sql): bool => (bool) preg_match(
-        '/^select count\(\*\) as aggregate from ["`]*'.preg_quote($table, '/').'["`]*\b/i',
+        '/^select\s+count\s*\(\*\)\s+as\s+["`]?aggregate["`]?\s+from\s+["`]?'.preg_quote($table, '/').'\b/i',
         $sql
     ));
 
