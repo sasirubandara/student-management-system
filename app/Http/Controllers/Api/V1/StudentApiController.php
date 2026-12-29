@@ -50,7 +50,7 @@ class StudentApiController extends Controller
                 )
             )
             ->orderBy('id')
-            ->paginate($validated['per_page'] ?? 15)
+            ->paginate($validated['per_page'] ?? 15, ['id', 'student_number', 'first_name', 'last_name', 'status', 'enrollment_date'])
             ->withQueryString();
 
         return StudentResource::collection($students);

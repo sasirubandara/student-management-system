@@ -55,7 +55,7 @@ class TeacherApiController extends Controller
                 )
             )
             ->orderBy('id')
-            ->paginate($validated['per_page'] ?? 15)
+            ->paginate($validated['per_page'] ?? 15, ['id', 'teacher_number', 'first_name', 'last_name', 'status'])
             ->withQueryString();
 
         return TeacherResource::collection($teachers);

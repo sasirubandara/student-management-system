@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use App\Models\Examination;
+use App\Support\CalendarDateRange;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -41,11 +42,11 @@ class ExaminationReportService
             )
             ->when(
                 $filters['start_date'] ?? null,
-                fn (Builder $query, $date) => $query->whereDate('exam_date', '>=', $date)
+                fn (Builder $query, $date) => CalendarDateRange::where($query, 'exam_date', '>=', $date)
             )
             ->when(
                 $filters['end_date'] ?? null,
-                fn (Builder $query, $date) => $query->whereDate('exam_date', '<=', $date)
+                fn (Builder $query, $date) => CalendarDateRange::where($query, 'exam_date', '<=', $date)
             );
     }
 
@@ -86,7 +87,8 @@ class ExaminationReportService
             )
             ->when(
                 $filters['start_date'] ?? null,
-                fn ($query, $date) => $query->whereDate(
+                fn ($query, $date) => CalendarDateRange::where(
+                    $query,
                     'examinations.exam_date',
                     '>=',
                     $date
@@ -94,7 +96,8 @@ class ExaminationReportService
             )
             ->when(
                 $filters['end_date'] ?? null,
-                fn ($query, $date) => $query->whereDate(
+                fn ($query, $date) => CalendarDateRange::where(
+                    $query,
                     'examinations.exam_date',
                     '<=',
                     $date

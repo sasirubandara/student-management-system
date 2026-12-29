@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use App\Models\AttendanceSession;
+use App\Support\CalendarDateRange;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -51,11 +52,11 @@ class AttendanceReportService
             )
             ->when(
                 $filters['start_date'] ?? null,
-                fn (Builder $query, $date) => $query->whereDate('attendance_date', '>=', $date)
+                fn (Builder $query, $date) => CalendarDateRange::where($query, 'attendance_date', '>=', $date)
             )
             ->when(
                 $filters['end_date'] ?? null,
-                fn (Builder $query, $date) => $query->whereDate('attendance_date', '<=', $date)
+                fn (Builder $query, $date) => CalendarDateRange::where($query, 'attendance_date', '<=', $date)
             );
     }
 
@@ -96,7 +97,8 @@ class AttendanceReportService
             )
             ->when(
                 $filters['start_date'] ?? null,
-                fn ($query, $date) => $query->whereDate(
+                fn ($query, $date) => CalendarDateRange::where(
+                    $query,
                     'attendance_sessions.attendance_date',
                     '>=',
                     $date
@@ -104,7 +106,8 @@ class AttendanceReportService
             )
             ->when(
                 $filters['end_date'] ?? null,
-                fn ($query, $date) => $query->whereDate(
+                fn ($query, $date) => CalendarDateRange::where(
+                    $query,
                     'attendance_sessions.attendance_date',
                     '<=',
                     $date

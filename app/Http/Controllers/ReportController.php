@@ -43,13 +43,13 @@ class ReportController extends Controller
 
         $sessionsQuery = $attendanceReports->sessionsQuery($filters);
 
-        $totalSessions = (clone $sessionsQuery)->count();
-
         $sessions = $sessionsQuery
             ->orderByDesc('attendance_date')
             ->orderByDesc('id')
             ->paginate(15)
             ->withQueryString();
+
+        $totalSessions = $sessions->total();
 
         /*
 - Calculate attendance totals across all matching sessions,
@@ -91,13 +91,13 @@ class ReportController extends Controller
         $examinationsQuery = $examinationReports
             ->examinationsQuery($filters);
 
-        $totalExaminations = (clone $examinationsQuery)->count();
-
         $examinations = $examinationsQuery
             ->orderByDesc('exam_date')
             ->orderByDesc('id')
             ->paginate(15)
             ->withQueryString();
+
+        $totalExaminations = $examinations->total();
 
         /*
 - Calculate grade totals across every matching examination,
@@ -215,7 +215,7 @@ class ReportController extends Controller
 - Attendance statistics and records.
          */
         $attendanceQuery = StudentAttendance::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $attendanceSummary = (clone $attendanceQuery)
             ->select('status', DB::raw('COUNT(*) as total'))
@@ -240,7 +240,7 @@ class ReportController extends Controller
 - Examination result statistics and records.
          */
         $examinationResultQuery = ExaminationResult::query()
-            ->whereIn('student_enrollment_id', $enrollmentIds);
+            ->whereIntegerInRaw('student_enrollment_id', $enrollmentIds);
 
         $gradeSummary = (clone $examinationResultQuery)
             ->select('grade', DB::raw('COUNT(*) as total'))

@@ -49,7 +49,7 @@ class SubjectApiController extends Controller
                 )
             )
             ->orderBy('id')
-            ->paginate($validated['per_page'] ?? 15)
+            ->paginate($validated['per_page'] ?? 15, ['id', 'name', 'code', 'status'])
             ->withQueryString();
 
         return SubjectResource::collection($subjects);
