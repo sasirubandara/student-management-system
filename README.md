@@ -1471,6 +1471,12 @@ php -d memory_limit=512M vendor/bin/pest tests/Feature/GenerateReportExportJobTe
 
 The benchmark harness is under `tests/Benchmarks/ReportExportBaselineTest.php`. Benchmarks must be interpreted using their actual dataset sizes, timings, output sizes, and memory measurements; synthetic results and Chromium browser-process memory should not be presented as production guarantees. See [report export performance documentation](docs/report-export-performance.md).
 
+### Load Testing, Capacity Planning and Stress Testing (Issue #95)
+
+The isolated HTTP load-testing harness exercises synthetic academic datasets with baseline, load, stress and recovery stages, verifies API and authenticated report response contracts, and records throughput, error rates and latency percentiles. The dedicated CI workflow publishes aggregate measurements. Capacity estimates apply only to the measured fixture environment and do not establish production performance guarantees.
+
+Run `python3 scripts/load-test/run.py --profile smoke --size small --output load-smoke.json` after installing dependencies and building assets. See the [Load Testing and Capacity Planning Guide](docs/load-testing.md) for dataset sizes, interpretation, safeguards and deployment validation.
+
 ## Frontend Development
 
 Start the Vite development server:
@@ -1535,6 +1541,7 @@ See the following documentation for additional details:
 
 - [Academic Report Export Performance and Reliability](docs/report-export-performance.md)
 - [Application Performance and Scalability](docs/application-performance.md)
+- [Load Testing, Capacity Planning and Stress Testing](docs/load-testing.md)
 - [Application Monitoring and Operational Reliability](docs/operational-monitoring.md)
 - [Production Deployment Automation and Infrastructure Management](docs/deployment-automation.md)
 - [MySQL Scheduling Integration Tests](docs/mysql-scheduling-integration.md)

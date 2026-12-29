@@ -1,0 +1,50 @@
+name: Load Testing and Capacity Planning
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, sqlite3, pdo_sqlite, pcntl, posix, sodium
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install application dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Build frontend assets
+        run: |
+          npm ci
+          npm run build
+      - name: Verify load harness
+        run: python3 tests/Integration/Load/test_runner.py
+      - name: Run isolated HTTP baseline, load, stress and recovery stages
+        run: |
+          mkdir -p "$RUNNER_TEMP/load-results"
+          python3 scripts/load-test/run.py --profile standard --size standard --output "$RUNNER_TEMP/load-results/standard.json"
+      - name: Publish aggregate measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: synthetic-load-results
+          path: ${{ runner.temp }}/load-results/*.json
+          if-no-files-found: warn
+          retention-days: 14
