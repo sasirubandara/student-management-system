@@ -1,0 +1,19 @@
+[Unit]
+Description=Student Management System scheduled tasks
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sms
+Group=sms-web
+WorkingDirectory=/srv/student-management/current
+Environment=LARAVEL_STORAGE_PATH=/srv/student-management/shared/storage
+ExecStart=/usr/bin/php artisan schedule:run --no-interaction
+TimeoutStartSec=300
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/student-management/shared/storage /srv/student-management/current/storage/framework/views

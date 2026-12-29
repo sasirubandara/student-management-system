@@ -1,0 +1,21 @@
+; Illustrative dedicated application pool. Tune the process limits on the target.
+[student-management]
+user = sms
+group = sms-web
+listen = /run/php/student-management.sock
+listen.owner = sms
+listen.group = sms-web
+listen.mode = 0660
+
+pm = dynamic
+pm.max_children = 5
+pm.start_servers = 2
+pm.min_spare_servers = 1
+pm.max_spare_servers = 3
+pm.max_requests = 500
+
+clear_env = yes
+env[LARAVEL_STORAGE_PATH] = /srv/student-management/shared/storage
+php_admin_value[variables_order] = EGPCS
+php_admin_flag[display_errors] = off
+php_admin_flag[log_errors] = on

@@ -36,6 +36,8 @@ HSTS has persistent browser effects. Roll out a suitable max age only after TLS 
 
 ## 3. Stage and verify the release
 
+For the automated workflow, see [Production Deployment Automation and Infrastructure Management](deployment-automation.md). The automated path uses separate releases, protected shared storage, release-specific caches and an atomic code pointer. The manual sequence below remains useful for reference and debugging.
+
 Execute the following only in the intended new release environment with authorized configuration and operator access. They are a guide, not commands that CI or this project runs on a production host.
 
 1. Check out the reviewed commit/tag and confirm lockfile integrity.

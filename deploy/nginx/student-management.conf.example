@@ -1,0 +1,54 @@
+# Replace the example host, certificate paths, and socket before nginx -t.
+# The nginx worker must have read/traverse access to the sms-web group,
+# and must never receive access to shared storage, .env or application caches.
+server {
+    listen 80;
+    server_name student-management.example.test;
+    return 308 https://student-management.example.test$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name student-management.example.test;
+
+    ssl_certificate /etc/ssl/student-management/fullchain.pem;
+    ssl_certificate_key /etc/ssl/student-management/private.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    root /srv/student-management/current/public;
+    index index.php;
+
+    # Tune upload limits to the application's validated request limits.
+    client_max_body_size 20m;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    # Execute only the Laravel front controller, never arbitrary PHP files.
+    location = /index.php {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTPS on;
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_pass unix:/run/php/student-management.sock;
+    }
+
+    location ~ \.php(?:/|$) {
+        return 404;
+    }
+
+    location ~ /\. {
+        return 404;
+    }
+
+    # No public storage link is created by release automation.
+    location = /storage {
+        return 404;
+    }
+
+    location ^~ /storage/ {
+        return 404;
+    }
+}
